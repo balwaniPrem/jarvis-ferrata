@@ -62,6 +62,7 @@ class StubModelServer(private val plan: (observation: String) -> String) : AutoC
         }
         observations.add(observation)
         val answer = plan(observation)
+        android.util.Log.i("JarvisTest", "stub: look ${observations.size}, ${observation.lines().count { it.startsWith("#") }} elements, answered: $answer")
         answers.add(answer)
         val reply = JSONObject().put("choices", org.json.JSONArray().put(JSONObject().put("message", JSONObject().put("role", "assistant").put("content", answer)))).toString().toByteArray(Charsets.UTF_8)
         val out = s.getOutputStream()

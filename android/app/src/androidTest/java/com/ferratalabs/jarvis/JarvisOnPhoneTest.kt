@@ -111,7 +111,8 @@ class JarvisOnPhoneTest {
             assertTrue(Regex("^#$tapped \\S+ \"Network", RegexOption.MULTILINE).containsMatchIn(tapLook))
             // Every look carried the full context: the app in front, the element list and a picture of the screen.
             assertTrue(server.observations.all { it.contains("App in front:") && it.contains("Task: Open Settings") })
-            assertTrue("each request carries a picture of the screen", server.bodies.all { it.contains("data:image/jpeg;base64,") })
+            // org.json writes "/" as "\\/", so look for the image part and its base64 data URL either way.
+            assertTrue("each request carries a picture of the screen", server.bodies.all { it.contains("\"image_url\"") && Regex("data:image\\\\?/jpeg;base64,").containsMatchIn(it) })
             assertEquals("open \"Settings\"", server.answers.first())
             assertTrue(server.answers.contains("tap #$tapped"))
             assertTrue(person.said.first().startsWith("Opening Settings"))
@@ -140,7 +141,13 @@ class JarvisOnPhoneTest {
             val run = Thread { result.set(Agent(model(server), device, person, policy, Control()).run("Send the message")) }
             run.start()
 
-            assertTrue("Jarvis asked before the send", asked.await(90, TimeUnit.SECONDS))
+            val didAsk = asked.await(90, TimeUnit.SECONDS)
+            if (!didAsk) {
+                run.join(5_000)
+                logDialog(server)
+                Log.i(TAG, "gate run ended without asking: ${result.get()}")
+            }
+            assertTrue("Jarvis asked before the send (result: ${result.get()}, answers: ${server.answers})", didAsk)
             SystemClock.sleep(1500)
             shell("screencap -p /data/local/tmp/jarvis-gate-waiting.png")
             assertTrue("Jarvis is waiting for the answer", run.isAlive)
