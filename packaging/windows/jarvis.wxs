@@ -24,6 +24,8 @@
                 <File Source="$(var.Stage)\resources\fonts\IBM-Plex-Sans.woff2" />
                 <File Source="$(var.Stage)\resources\fonts\IBM-Plex-Mono-400.woff2" />
                 <File Source="$(var.Stage)\resources\fonts\IBM-Plex-Mono-500.woff2" />
+                <File Source="$(var.Stage)\resources\fonts\OFL-Archivo.txt" />
+                <File Source="$(var.Stage)\resources\fonts\OFL-IBM-Plex.txt" />
                 <RegistryValue Root="HKCU" Key="Software\Ferrata Labs\Jarvis" Name="fonts" Type="integer" Value="1" KeyPath="yes" />
                 <RemoveFolder Id="RemoveFonts" Directory="Fonts" On="uninstall" />
                 <RemoveFolder Id="RemoveResources" Directory="Resources" On="uninstall" />
