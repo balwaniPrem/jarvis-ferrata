@@ -33,8 +33,9 @@ computer.
   gate.
 - **Zero runtime dependencies.** Node, plus a small native helper per operating system.
 
-macOS is built and tested. Windows and Linux are written against the same interface and are a **preview**: they have
-not been run on real machines yet.
+macOS is built and tested. Windows and Linux are written against the same interface and are a **preview**: their
+installers pass install and start-up checks on clean Windows and Ubuntu machines, but Jarvis has not yet been tested
+driving a real Windows or Linux desktop.
 
 ## Choose your model
 
@@ -139,12 +140,65 @@ npm run build:helper     # macOS: the native helper and the menu bar app
 npm run build            # macOS: dist/Jarvis.app, the .pkg and SHA256SUMS.txt
 ```
 
-### Windows and Linux (preview)
+### Windows (10 or 11, x64): preview
 
-- `packaging/windows/build-msi.ps1` builds an MSI on Windows with the WiX Toolset. The helper uses PowerShell
+1. Download **`Jarvis-0.2.7-x64.msi`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
+2. Double-click it. It installs for your user only, in `%LOCALAPPDATA%\Programs\Jarvis`, with no administrator
+   needed, and adds the `jarvis` command to your PATH (open a new terminal to use it).
+3. The installer is **not signed** yet (that needs a Windows code-signing certificate), so SmartScreen warns. Choose
+   **More info**, then **Run anyway**.
+4. Open Jarvis from the Start menu. It lives in the notification area. Choose your model (see
+   [Choose your model](#choose-your-model)), then run `jarvis doctor` to see what works.
+
+To remove it: Settings, Apps, Installed apps, Jarvis, Uninstall. Your activity record in `%APPDATA%\Jarvis` stays until
+you delete it.
+
+This is a **preview**. Every release build installs it, starts it (`jarvis version`, `jarvis doctor`) and uninstalls
+it on a clean Windows machine, but it has not yet been tested driving a real Windows desktop. Known limitations:
+
+- Ctrl-C in the terminal goes through the same release path as on macOS, which lets go of every key and mouse button
+  (Node delivers Ctrl-C on Windows; this is not yet tested there). Ending Jarvis from Task Manager or with `taskkill /F` stops it at once, with no chance to release anything: Windows
+  does not deliver that kind of stop to a program.
+- The Windows helper has no watchdog. Each press and its release go in the same helper call, with the modifier keys let
+  go even if the key fails, so a key can stay held only if the helper itself is killed mid-call. If that ever happens,
+  press and release Shift, Ctrl, Alt and the Windows key.
+- Private browser windows are not detected yet: add your browser to the hidden apps if you browse privately.
+
+### Linux (x86_64, X11): preview
+
+1. Download **`Jarvis-0.2.7-x86_64.AppImage`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
+2. Install what it uses (Ubuntu and Debian):
+
+   ```
+   sudo apt install xdotool xprintidle imagemagick xinput zenity at-spi2-core python3 python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 gir1.2-ayatanaappindicator3-0.1
+   ```
+
+3. Make it runnable and start it:
+
+   ```
+   chmod +x Jarvis-0.2.7-x86_64.AppImage
+   ./Jarvis-0.2.7-x86_64.AppImage            # the tray app
+   ./Jarvis-0.2.7-x86_64.AppImage doctor     # any argument runs the jarvis command instead
+   ```
+
+   If it says FUSE is missing, add `--appimage-extract-and-run` before the other arguments.
+
+It needs an **X11** session. On Wayland the compositor refuses most input and screen capture, so Jarvis is limited
+there; `jarvis doctor` says so. The AppImage is not signed.
+
+This is a **preview**. Every release build starts it (`jarvis version`, `jarvis doctor`) on a clean Ubuntu machine, but
+it has not yet been tested driving a real Linux desktop.
+
+Each download is listed with its SHA-256 in `SHA256SUMS.txt` on the release. To check one: `sha256sum -c
+SHA256SUMS.txt --ignore-missing` on Linux, or `Get-FileHash Jarvis-0.2.7-x64.msi` in PowerShell.
+
+### Building Windows and Linux yourself
+
+- `packaging/windows/build-msi.ps1` builds the MSI on Windows with the WiX Toolset. The helper uses PowerShell
   (SendInput, UI Automation); the tray is `tray/windows/tray.ps1`.
-- `packaging/linux/build-appimage.sh` builds an AppImage. It uses `xdotool`, `xprintidle`, ImageMagick, `xinput`, the
-  AT-SPI accessibility bus and `zenity`, on X11; the tray is `tray/linux/jarvis-tray.py` (GTK, AppIndicator).
+- `packaging/linux/build-appimage.sh` builds the AppImage with `appimagetool`; the tray is `tray/linux/jarvis-tray.py`
+  (GTK, AppIndicator).
+- `.github/workflows/release.yml` builds both, checks each installs and starts, and attaches them to a release.
 
 `jarvis doctor` says what works on your computer and what does not, in plain words.
 
