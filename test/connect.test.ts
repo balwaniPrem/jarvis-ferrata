@@ -42,7 +42,8 @@ test("plan shows each command and runs nothing but `mcp get`", async () => {
   const { sys, calls } = fakeSys((_c, args) => ({ ok: args[1] === "get" && false }));
   const p = await plan({ jarvis: "/A/jarvis-cli", live: false, sys, home: tmp() });
   assert.deepEqual(p.map((x) => x.target), ["claude-code", "codex", "claude-desktop"]);
-  assert.match(p[0]!.shows, /claude mcp add --scope user jarvis -- \/A\/jarvis-cli mcp$/);
+  // The program's own path uses this system's separator (and is quoted on Windows), so only its name is checked.
+  assert.match(p[0]!.shows, /claude'? mcp add --scope user jarvis -- \/A\/jarvis-cli mcp$/);
   assert.ok(calls.every((c) => c.args[0] === "mcp" && c.args[1] === "get"));
   assert.equal(p[2]!.available, false);
 });

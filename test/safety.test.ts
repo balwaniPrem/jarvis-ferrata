@@ -50,8 +50,11 @@ async function killMidType(how: "SIGTERM" | "SIGINT" | "SIGHUP" | null, env: Rec
   return { lines: readSink(sink), ...ended };
 }
 
+// On Windows, child.kill() with any of these signals ends the process at once (TerminateProcess, like SIGKILL), so no
+// handler can run and there is nothing to test here. A real Ctrl-C in a console does reach the SIGINT handler there;
+// SIGTERM is never delivered on Windows. See the Node documentation on signal events.
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-  test(`killing the agent mid-type (${sig}) fires release-all`, async () => {
+  test(`killing the agent mid-type (${sig}) fires release-all`, { skip: process.platform === "win32" && "Windows cannot deliver this signal to a handler from another process" }, async () => {
     const { lines, code } = await killMidType(sig);
     const downs = lines.filter((l) => l.op === "key-down").length, ups = lines.filter((l) => l.op === "key-up").length;
     assert.ok(downs >= 3, "it was typing");

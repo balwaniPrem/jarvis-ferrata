@@ -2,13 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
 function files(dir: string, exts: RegExp): string[] {
   const out: string[] = [];
   for (const f of readdirSync(join(ROOT, dir))) {
-    const p = join(dir, f);
+    // Forward slashes on every system, so the paths below compare the same on Windows.
+    const p = posix.join(dir, f);
     if (["node_modules", "build", ".build", "dist", ".git"].includes(f)) continue;
     if (statSync(join(ROOT, p)).isDirectory()) out.push(...files(p, exts)); else if (exts.test(f)) out.push(p);
   }
