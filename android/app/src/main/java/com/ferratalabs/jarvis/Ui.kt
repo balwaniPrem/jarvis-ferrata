@@ -35,7 +35,7 @@ object Ui {
     const val NEG_BG = 0xFFFBECEC.toInt(); const val NEG_LINE = 0xFFE7CFCF.toInt(); const val NEG_INK = 0xFF8F2F2D.toInt()
     const val WARN_BG = 0xFFFBF6E9.toInt(); const val WARN_LINE = 0xFFE6DCC0.toInt(); const val WARN_INK = 0xFF7A5C14.toInt()
 
-    private var display: Typeface? = null
+    private var displayType: Typeface? = null
     private var body: Typeface? = null
     private var mono: Typeface? = null
     private var monoRegular: Typeface? = null
@@ -43,7 +43,7 @@ object Ui {
     fun fonts(c: Context) {
         if (body != null) return
         body = try { c.resources.getFont(R.font.plex_sans) } catch (e: Exception) { Typeface.SANS_SERIF }
-        display = try { c.resources.getFont(R.font.archivo) } catch (e: Exception) { Typeface.DEFAULT_BOLD }
+        displayType = try { c.resources.getFont(R.font.archivo) } catch (e: Exception) { Typeface.DEFAULT_BOLD }
         mono = try { c.resources.getFont(R.font.plex_mono_medium) } catch (e: Exception) { Typeface.MONOSPACE }
         monoRegular = try { c.resources.getFont(R.font.plex_mono) } catch (e: Exception) { Typeface.MONOSPACE }
     }
@@ -79,7 +79,7 @@ object Ui {
     fun heading(c: Context, text: String, size: Float = 28f): TextView = TextView(c).apply {
         fonts(c)
         this.text = text
-        typeface = display
+        typeface = displayType
         fontVariationSettings = "'wght' 800"
         setTextColor(INK)
         letterSpacing = -0.03f
@@ -89,7 +89,7 @@ object Ui {
     fun sub(c: Context, text: String): TextView = TextView(c).apply {
         fonts(c)
         this.text = text
-        typeface = display
+        typeface = displayType
         fontVariationSettings = "'wght' 600"
         setTextColor(INK)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
