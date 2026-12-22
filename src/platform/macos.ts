@@ -7,10 +7,11 @@ import { browsers, homepage } from "../agent/navigation.ts";
  * Needs, each granted by the person in System Settings, Privacy & Security:
  *   Accessibility      to read elements and to act (click, type, keys, scroll) and to watch for Esc twice
  *   Screen Recording   for a picture of the screen
- *   Automation         to read the site in a supported browser (activity) and whether its window is private
- *   Microphone         for push to talk (the menu bar app asks)
+ *   Automation         to work through an app's own scripting (src/apps), to read the site in a supported browser
+ *                      (activity) and whether its window is private; macOS asks once per application
+ *   Microphone         for the wake word and push to talk (the menu bar app asks)
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -19,7 +20,7 @@ import { confirmPage } from "../ui/confirm.ts";
 import { realSys, type Sys } from "./run.ts";
 import {
   CaptureUnavailable, InputUnavailable, SUPPORTED_BROWSERS, domainOf, normalizeCombo,
-  type Capability, type ConfirmRequest, type Element, type Focused, type Frame, type Front, type InputEvent, type Permission, type Platform, type Watcher,
+  type Background, type Capability, type ConfirmRequest, type Element, type Focused, type Frame, type Front, type InputEvent, type Permission, type Platform, type Watcher, type WindowTarget,
 } from "./types.ts";
 
 const CHROMIUM = ["Google Chrome", "Microsoft Edge", "Brave Browser"];
@@ -70,7 +71,7 @@ export function toElements(list: unknown): Element[] {
       ...(secure ? { secure: true } : typeof e.value === "string" && e.value ? { value: e.value } : {}),
       x: e.x, y: e.y, w: e.w, h: e.h,
       ...(e.enabled === false ? { enabled: false } : {}), ...(e.focused === true ? { focused: true } : {}),
-      ...(typeof e.app === "string" ? { app: e.app } : {}),
+      ...(typeof e.app === "string" ? { app: e.app } : {}), ...(typeof e.path === "string" && e.path ? { path: e.path } : {}),
     });
   }
   return els;
@@ -79,6 +80,17 @@ export function toElements(list: unknown): Element[] {
 const NO_HELPER = "The Jarvis helper for macOS is missing. From the source tree, run: npm run build:helper";
 const NO_AX = "macOS has not allowed Jarvis to use accessibility, so it cannot read the screen's elements or act. To allow it: System Settings, Privacy & Security, Accessibility, then turn on the app you run Jarvis from.";
 const NO_SCREEN = "macOS has not allowed Jarvis to record the screen, so no picture was taken. To allow it: System Settings, Privacy & Security, Screen Recording, then turn on the app you run Jarvis from.";
+
+/** Why an app's scripting did not answer, in plain words. */
+export function scriptProblem(err: string): string {
+  if (/-1743|not authori[sz]ed to send/i.test(err)) return "macOS has not allowed Jarvis to control that application. To allow it: System Settings, Privacy & Security, Automation, Jarvis, then turn on the application.";
+  if (/-600\b|isn.t running/i.test(err)) return "That application is not running.";
+  if (/-1728|Can.t get object/i.test(err)) return "What was asked for is not there.";
+  const m = /(?:execution error: )?(?:Error: )*(.+?)(?:\s*\(-?\d+\))?\s*$/s.exec(err.trim());
+  return (m?.[1] ?? "The application did not answer.").replace(/^Error: /, "").slice(0, 300);
+}
+
+const BROWSER_APPS = [...SUPPORTED_BROWSERS.macos, "Firefox"];
 
 export class MacOS implements Platform {
   readonly name = "macos" as const;
@@ -98,6 +110,71 @@ export class MacOS implements Platform {
     const value = parseJson<T & { error?: string }>(r.out);
     if (!r.ok || !value || (value as { error?: string }).error) return { ok: false, value: null, error: (value as { error?: string } | null)?.error ?? (r.err.trim() || "The helper did not answer.") };
     return { ok: true, value, error: null };
+  }
+
+  /** Working in the background: accessibility and capture through the helper, app scripting through osascript. */
+  readonly background: Background = {
+    target: async (app) => {
+      const r = await this.h<{ app: string | null; pid: number; window: number | null; inFront: boolean; frame?: { x: number; y: number; w: number; h: number } }>(["target", "--app", app]);
+      const v = r.value;
+      return v?.app ? { app: v.app, pid: v.pid, window: v.window ?? null, inFront: v.inFront === true, frame: v.frame ?? null } : null;
+    },
+    capture: async (t, opts) => {
+      if (!t.window) throw new CaptureUnavailable(`${t.app} has no window that can be pictured now (it may be minimized or on another desktop).`);
+      const dir = mkdtempSync(join(tmpdir(), "jarvis-frame-")); // 0700
+      const path = join(dir, "frame.jpg"), thumb = join(dir, "thumb.jpg");
+      try {
+        const r = await this.h<{ width: number; height: number; screen: { w: number; h: number } }>(["window-capture", "--pid", String(t.pid), "--window", String(t.window), "--out", path, "--max-width", String(opts.maxWidth), "--thumb", thumb], { timeoutMs: 12000 });
+        if (!r.ok || !r.value) throw new CaptureUnavailable(r.error?.includes("screen recording") ? NO_SCREEN : r.error ?? NO_SCREEN);
+        return { bytes: readFileSync(path), mime: "image/jpeg", width: r.value.width, height: r.value.height, screen: r.value.screen, ...(existsSync(thumb) ? { thumb: readFileSync(thumb) } : {}) };
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    },
+    elements: async (t, opts) => {
+      const r = await this.h<{ elements: unknown }>(["window-elements", "--pid", String(t.pid), "--max", String(opts.max)], { timeoutMs: 9000 });
+      return r.ok ? toElements(r.value?.elements) : null;
+    },
+    press: (t, el) => this.quietly("ax-press", { pid: t.pid, path: el.path, role: el.role, label: el.label }),
+    setText: (t, el, text, how) => this.quietly("ax-set", { pid: t.pid, path: el.path, role: el.role, label: el.label, text, how, secure: el.secure === true }),
+    menu: (t, path) => this.quietly("ax-menu", { pid: t.pid, path }),
+    start: async (app) => {
+      // -g: it opens behind the person's work.
+      const r = await this.sys.run("/usr/bin/open", ["-g", "-a", app], { timeoutMs: 15000 });
+      if (!r.ok) throw new InputUnavailable(`macOS could not open "${app}".`);
+      for (let i = 0; i < 20; i++) { const t = await this.background.target(app); if (t?.frame) return; await new Promise((x) => setTimeout(x, 250)); }
+    },
+    raise: async (t) => {
+      const pid = t.pid ?? (await this.background.target(t.app))?.pid;
+      if (pid) { const r = await this.h(["raise", "--pid", String(pid)]); if (r.ok) return; }
+      await this.sys.run("/usr/bin/open", ["-a", t.app], { timeoutMs: 10000 });
+    },
+    script: async (source, input) => {
+      // Long enough for the person to answer macOS's own question the first time. The arguments go over standard input.
+      const r = await this.sys.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", source], { input: JSON.stringify(input), timeoutMs: 90_000 });
+      if (!r.ok) throw new Error(r.err === "timed out" ? "The application did not answer in time. If macOS is asking whether Jarvis may control it, answer that first." : scriptProblem(r.err));
+      return r.out.trim();
+    },
+    openAddress: async (url, app) => {
+      const browser = app ? BROWSER_APPS.find((b) => b.toLowerCase() === app.toLowerCase() || b.toLowerCase().endsWith(` ${app.toLowerCase()}`)) : null;
+      if (app && !browser) throw new InputUnavailable(`"${app}" is not a browser Jarvis knows (${BROWSER_APPS.join(", ")}).`);
+      const r = await this.sys.run("/usr/bin/open", ["-g", ...(browser ? ["-a", browser] : []), url], { timeoutMs: 15000 });
+      if (!r.ok) throw new InputUnavailable("macOS could not open that address.");
+    },
+    shortcuts: async () => {
+      const r = await this.sys.run("/usr/bin/shortcuts", ["list"], { timeoutMs: 5000 });
+      return r.ok ? r.out.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+    },
+    runShortcut: async (name, input) => {
+      if (name.startsWith("-")) throw new Error("That is not a Shortcut's name.");
+      const r = await this.sys.run("/usr/bin/shortcuts", ["run", name, ...(input === undefined ? [] : ["--input-path", "-"]), "--output-path", "-"], { input: input ?? "", timeoutMs: 120_000 });
+      if (!r.ok) throw new Error(r.err.trim().slice(0, 300) || `The Shortcut "${name}" did not finish.`);
+      return r.out.trim().slice(0, 4000) || "The Shortcut finished.";
+    },
+  };
+
+  /** One accessibility step. What to act on goes over standard input, and nothing is pressed on a keyboard. */
+  private async quietly(cmd: string, input: Record<string, unknown>) {
+    const r = await this.h<{ ok: boolean }>([cmd], { input: JSON.stringify(input), timeoutMs: 12000 });
+    if (!r.ok) throw new InputUnavailable(r.error?.includes("Accessibility is not allowed") ? NO_AX : r.error ?? "That could not be done in the background.");
   }
 
   async foreground(): Promise<Front | null> {
@@ -256,7 +333,7 @@ export class MacOS implements Platform {
   async confirm(req: ConfirmRequest): Promise<boolean | null> {
     if (!this.helper) return null;
     const html = confirmPage(req);
-    const r = await this.sys.run(this.helper, ["confirm"], { input: JSON.stringify({ html, width: 480, height: 360, title: "Jarvis", timeoutSeconds: 120 }), timeoutMs: 130000 });
+    const r = await this.sys.run(this.helper, ["confirm"], { input: JSON.stringify({ html, width: 480, height: req.details ? 520 : 360, title: "Jarvis", timeoutSeconds: 120 }), timeoutMs: 130000 });
     const v = parseJson<{ ok?: boolean }>(r.out);
     if (!v || typeof v.ok !== "boolean") return null;
     return v.ok;
@@ -282,12 +359,13 @@ export class MacOS implements Platform {
       { what: "application", available: true, detail: "The application in front is read." },
       { what: "idle", available: true, detail: "Idle time is read." },
       p.accessibility
-        ? { what: "accessibility", available: true, detail: "Elements on screen are read, and Jarvis can click, type, press keys and scroll. Esc twice stops it." }
+        ? { what: "accessibility", available: true, detail: "An application's controls are read and used in the background, and Jarvis can borrow the mouse and keyboard when you say so. Esc twice stops it." }
         : { what: "accessibility", available: false, detail: NO_AX },
       p.screen ? { what: "screen", available: true, detail: "A picture of the screen can be taken, with hidden applications left out." } : { what: "screen", available: false, detail: NO_SCREEN },
       this.automationBlocked
         ? { what: "website", available: false, detail: "Sites are not read: macOS has not allowed Jarvis to ask your browser. To allow it: System Settings, Privacy & Security, Automation." }
         : { what: "website", available: true, detail: `The site (domain only) is read in ${SUPPORTED_BROWSERS.macos.join(", ")}, the first time macOS asks you to allow it.` },
+      { what: "apps", available: true, detail: "Mail, Calendar, Reminders, Notes, Messages, Music, Safari and Finder are worked with directly. macOS asks you once for each: System Settings, Privacy & Security, Automation." },
       { what: "private_windows", available: true, detail: "Private and incognito windows are detected in Google Chrome, Microsoft Edge, Brave Browser and Arc. Safari does not say whether a window is private: add Safari to hidden apps if you browse privately in it." },
     ];
   }

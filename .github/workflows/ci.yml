@@ -28,6 +28,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run build:helper
+      - run: npm run test:native
   android:
     runs-on: ubuntu-latest
     defaults:

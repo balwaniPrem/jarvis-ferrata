@@ -44,14 +44,14 @@ test("no network call to Ferrata: the only Ferrata address is the contact link",
   // fetch is used only by the model clients and speech, and by the setup page's own script, which posts to 127.0.0.1.
   const fetchers = src.filter((f) => /\bfetch\(/.test(readFileSync(join(ROOT, f), "utf8")));
   // running.ts asks the menu bar app's own agent, at the 127.0.0.1 address it wrote in agent.json.
-  assert.deepEqual(fetchers.sort(), ["src/models/http.ts", "src/models/speech.ts", "src/running.ts", "src/ui/onboarding.ts", "src/ui/panel.ts"].sort());
+  assert.deepEqual(fetchers.sort(), ["src/models/http.ts", "src/models/speech.ts", "src/running.ts", "src/ui/onboarding.ts", "src/ui/panel.ts", "src/voice/speak.ts"].sort());
   assert.match(readFileSync(join(ROOT, "src/running.ts"), "utf8"), /\^http:\\\/\\\/127\\\.0\\\.0\\\.1/);
   // The setup page's own requests are all relative: to the 127.0.0.1 server that served it.
   for (const f of ["src/ui/onboarding.ts", "src/ui/panel.ts"]) for (const m of readFileSync(join(ROOT, f), "utf8").matchAll(/\bfetch\(\s*([^,)]+)/g)) assert.match(m[1]!, /^'\/api\/|^u$/, m[0]);
 });
 
 test("no window titles, clipboard or keystroke logging in the platform layer", () => {
-  for (const f of [...src.filter((x) => x.startsWith("src/platform")), "native/macos/Helper/main.swift"]) {
+  for (const f of [...src.filter((x) => x.startsWith("src/platform")), "native/macos/Helper/main.swift", "native/macos/Helper/Background.swift", "src/agent/observe.ts", "src/apps/catalog.ts"]) {
     const s = readFileSync(join(ROOT, f), "utf8");
     assert.ok(!/NSPasteboard|pbpaste|Get-Clipboard|xclip|xsel|clipboard\(/i.test(s), `${f}: clipboard`);
     assert.ok(!/name of (front )?window|kCGWindowName|MainWindowTitle|GetWindowText\b/.test(s), `${f}: window titles`);

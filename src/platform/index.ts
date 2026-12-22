@@ -5,6 +5,7 @@ export * from "./types.ts";
 export class UnsupportedPlatform extends Error {}
 
 export async function pickPlatform(os: string = process.platform): Promise<Platform> {
+  if (process.env.JARVIS_PLATFORM === "fake-background") return new (await import("./fake.ts")).BackgroundFakePlatform();
   if (process.env.JARVIS_PLATFORM === "fake") return new (await import("./fake.ts")).FakePlatform();
   if (os === "darwin") return new (await import("./macos.ts")).MacOS();
   if (os === "win32") return new (await import("./windows.ts")).Windows();

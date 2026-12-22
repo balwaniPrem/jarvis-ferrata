@@ -177,9 +177,9 @@ ${["Which AI", "What it sends", "Your screen", "You're set"].map((t, i) => `<but
 
 <section data-step="3">
 <h1>Let Jarvis see and use your screen</h1>
-<p class="lede">Two switches in System Settings, for Jarvis. Jarvis checks them here every few seconds.</p>
-<div class="perm"><div><p style="font-weight:600">See your screen</p><p class="muted" style="font-size:14px">Screen Recording: so your AI can see what is on screen. Hidden apps and private windows are left out.</p></div><span class="state no" id="st-screen">Not yet</span><button type="button" class="btn secondary" onclick="allow('screen')">Open Settings</button></div>
-<div class="perm"><div><p style="font-weight:600">Use your screen</p><p class="muted" style="font-size:14px">Accessibility: so Jarvis can read buttons, click and type, and notice Esc twice to stop.</p></div><span class="state no" id="st-accessibility">Not yet</span><button type="button" class="btn secondary" onclick="allow('accessibility')">Open Settings</button></div>
+<p class="lede">Jarvis works in your apps while you keep using your Mac. Two switches in System Settings, for Jarvis. Jarvis checks them here every few seconds.</p>
+<div class="perm"><div><p style="font-weight:600">See your screen</p><p class="muted" style="font-size:14px">Screen Recording: so your AI can see the window it is working in, even behind yours. Hidden apps and private windows are left out.</p></div><span class="state no" id="st-screen">Not yet</span><button type="button" class="btn secondary" onclick="allow('screen')">Open Settings</button></div>
+<div class="perm"><div><p style="font-weight:600">Use your screen</p><p class="muted" style="font-size:14px">Accessibility: so Jarvis can read and use an app's buttons and fields without your mouse, and notice Esc twice to stop. The first time it uses Mail, Calendar or another app, macOS asks you about that app too.</p></div><span class="state no" id="st-accessibility">Not yet</span><button type="button" class="btn secondary" onclick="allow('accessibility')">Open Settings</button></div>
 <p class="muted" style="font-size:14px">In System Settings, turn on Jarvis in the list. macOS applies Screen Recording only after Jarvis restarts.</p>
 <div id="restartBox" class="note" hidden style="display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span>Turned it on? Restart Jarvis so macOS applies it. You come back to this step.</span><button type="button" class="btn small" style="padding:8px 14px" onclick="restart()">Restart Jarvis</button></div>
 <div id="stuckBox" class="msg neg" hidden style="display:flex;flex-direction:column;gap:8px">
@@ -195,14 +195,15 @@ ${["Which AI", "What it sends", "Your screen", "You're set"].map((t, i) => `<but
 <h1>You're set</h1>
 ${opts.iconVisible === false ? `<div class="note">${esc(NOTCH_NOTE)}</div>` : ""}
 <div class="launch">
-<label class="check"><input id="startTalk" type="checkbox" checked><span><b>Start Talk with Go</b><br><span class="muted">Listen until I turn Talk off or close the panel. OpenAI Realtime and Gemini Live stream audio to the selected provider.</span></span></label>
+<label class="check"><input id="wake" type="checkbox" ${config.wakeWord !== false ? "checked" : ""} onchange="setWake(this.checked)"><span><b>Listen for “Jarvis”</b><br><span class="muted">Say its name, then what you want. Heard on this Mac only: nothing is kept or sent until you say its name. macOS shows its orange microphone dot while it listens.</span></span></label>
+<label class="check"><input id="startTalk" type="checkbox"><span><b>Start Talk with Go</b><br><span class="muted">A conversation without the name: everything you say is for Jarvis until you turn Talk off or close the panel. OpenAI Realtime and Gemini Live stream audio to the selected provider.</span></span></label>
 <form class="ask" onsubmit="return goAsk(event)"><input id="first" aria-label="Optional first request" placeholder="Optional first request" autocomplete="off"><button class="btn" type="submit">Go</button></form>
 </div>
 <div class="startModes" role="group" aria-label="Action mode">
 <label class="opt"><input type="radio" name="startMode" value="dry" ${mode !== "drive" ? "checked" : ""} onchange="setMode('dry')"><span><b>Start in Dry run</b><br><span class="muted">Preview a plan before acting.</span></span></label>
 <label class="opt"><input type="radio" name="startMode" value="drive" ${mode === "drive" ? "checked" : ""} onchange="setMode('drive')"><span><b>Start in Drive</b><br><span class="muted">Take action with approval checks.</span></span></label>
 </div>
-<details><summary>Shortcuts and voice controls</summary><p>Tap Control-Option-Space to toggle Talk. Press Esc twice to stop a task. With Mac speech, say “stop listening” to end the voice session.</p></details>
+<details><summary>Shortcuts and voice controls</summary><p>Say “Jarvis, stop” at any time. Hold Control-Option-Space to talk without the name. Tap Control-Option-Space to toggle Talk. Press Esc twice to stop a task. With Mac speech, say “stop listening” to end the voice session.</p></details>
 <label class="check"><input type="checkbox" id="dock" ${config.showInDock ? "checked" : ""} onchange="do_dock(this.checked)"><span>Show Jarvis in the Dock</span></label>
 <div class="actions"><button type="button" class="btn secondary" onclick="go(1)">Change the AI</button><button type="button" class="btn secondary" onclick="closeWin()">Close</button></div>
 <div class="business"><span>${esc(BUSINESS_LINE)}</span><a class="btn secondary small" style="padding:6px 12px;font-size:13px" href="${BUSINESS_URL}" target="_blank" rel="noopener noreferrer">Bring Jarvis to your business</a></div>
@@ -279,6 +280,7 @@ function restart(){post('/api/restart').then(function(j){if(j&&!j.ok)show('neg',
 function resetPerms(){post('/api/permissions/reset').then(function(j){show(j.ok?'warn':'neg',j.message);location.href=${JSON.stringify(PANES.screen)}})}
 setInterval(function(){if(S.step===3)perms()},3000);
 function allow(k){S.clicked=true;$('restartBox').hidden=false;post('/api/permissions/request',{what:k}).finally(function(){location.href=k==='screen'?${JSON.stringify(PANES.screen)}:${JSON.stringify(PANES.accessibility)}})}
+function setWake(on){post('/api/wake',{on:on})}
 function setMode(m){post('/api/mode',{mode:m})}
 function do_dock(on){post('/api/dock',{on:on})}
 function closeWin(){post('/api/setup/step',{step:4});try{window.webkit.messageHandlers.jarvis.postMessage('close')}catch(e){window.close()}}

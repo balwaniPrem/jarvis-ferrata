@@ -107,7 +107,7 @@ test("the disclosure says what goes where, in plain words, and nothing to Ferrat
   const c = defaultConfig();
   const lines = disclosure("anthropic", c).join("\n");
   assert.match(lines, /api\.anthropic\.com/);
-  assert.match(lines, /picture of your main screen/);
+  assert.match(lines, /picture of the window Jarvis is working in, even when it is behind your other windows/);
   assert.match(lines, /never sent to any model or to Ferrata Labs/);
   assert.match(disclosure("compatible", c).join("\n"), /on your computer/);
   assert.match(disclosure("demo", c).join("\n"), /Nothing leaves this computer/);

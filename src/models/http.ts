@@ -3,6 +3,10 @@
  * OpenRouter and any OpenAI-compatible server (Ollama, LM Studio, vLLM).
  */
 import { ModelError, providerError, type ChatRequest, type FetchFn, type Model, type ProviderId } from "./types.ts";
+import { collect, isStream } from "./stream.ts";
+
+/** An error a provider sends inside a stream that began well. */
+const inStream = (provider: string, e: Record<string, unknown>, key: string | null) => { if (e.error) throw providerError(provider, 200, JSON.stringify(e), key); };
 
 const realFetch: FetchFn = (url, init) => fetch(url, init as RequestInit);
 const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
@@ -29,7 +33,12 @@ export class OpenAICompatible implements Model {
   async complete(req: ChatRequest): Promise<string> {
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (this.key) headers.authorization = `Bearer ${this.key}`;
-    const r = await this.fetchFn(`${this.baseUrl}/chat/completions`, { method: "POST", headers, body: JSON.stringify(this.body(req)), signal: req.signal });
+    const r = await this.fetchFn(`${this.baseUrl}/chat/completions`, { method: "POST", headers, body: JSON.stringify({ ...this.body(req), ...(req.onText ? { stream: true } : {}) }), signal: req.signal });
+    if (req.onText && isStream(r)) {
+      const all = await collect(r.body!, (e) => { inStream(this.provider, e, this.key); const d = (e.choices as { delta?: { content?: unknown } }[] | undefined)?.[0]?.delta?.content; return typeof d === "string" ? d : ""; }, req.onText);
+      if (!all) throw new ModelError(`${this.provider} gave no answer.`);
+      return all;
+    }
     const text = await r.text();
     if (!r.ok) throw providerError(this.provider, r.status, text, this.key);
     const j = JSON.parse(text);
@@ -63,9 +72,19 @@ export class Anthropic implements Model {
   async complete(req: ChatRequest): Promise<string> {
     if (!this.key) throw new ModelError("No Anthropic API key is set. Run: jarvis model key anthropic");
     const r = await this.fetchFn(`${this.baseUrl}/v1/messages`, {
-      method: "POST", signal: req.signal, body: JSON.stringify(this.body(req)),
+      method: "POST", signal: req.signal, body: JSON.stringify({ ...this.body(req), ...(req.onText ? { stream: true } : {}) }),
       headers: { "content-type": "application/json", "x-api-key": this.key, "anthropic-version": "2026-10-21" },
     });
+    if (req.onText && isStream(r)) {
+      const all = await collect(r.body!, (e) => {
+        if (e.type === "error") inStream("anthropic", e, this.key);
+        if (e.type === "message_delta" && (e.delta as { stop_reason?: string } | undefined)?.stop_reason === "refusal") throw new ModelError("Anthropic's model declined this request.");
+        const d = e.type === "content_block_delta" ? (e.delta as { type?: string; text?: string } | undefined) : undefined;
+        return d?.type === "text_delta" ? d.text ?? "" : "";
+      }, req.onText);
+      if (!all) throw new ModelError("anthropic gave no answer.");
+      return all;
+    }
     const text = await r.text();
     if (!r.ok) throw providerError("anthropic", r.status, text, this.key);
     const j = JSON.parse(text);
@@ -100,10 +119,15 @@ export class Gemini implements Model {
   async complete(req: ChatRequest): Promise<string> {
     if (!this.key) throw new ModelError("No Gemini API key is set. Run: jarvis model key gemini");
     // The key goes in a header, never in the address, so it is not in any log of addresses.
-    const r = await this.fetchFn(`${this.baseUrl}/v1beta/models/${encodeURIComponent(this.model)}:generateContent`, {
+    const r = await this.fetchFn(`${this.baseUrl}/v1beta/models/${encodeURIComponent(this.model)}:${req.onText ? "streamGenerateContent?alt=sse" : "generateContent"}`, {
       method: "POST", signal: req.signal, body: JSON.stringify(this.body(req)),
       headers: { "content-type": "application/json", "x-goog-api-key": this.key },
     });
+    if (req.onText && isStream(r)) {
+      const all = await collect(r.body!, (e) => { inStream("gemini", e, this.key); return ((e.candidates as { content?: { parts?: { text?: string; thought?: boolean }[] } }[] | undefined)?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join(""); }, req.onText);
+      if (!all) throw new ModelError("gemini gave no answer.");
+      return all;
+    }
     const text = await r.text();
     if (!r.ok) throw providerError("gemini", r.status, text, this.key);
     const j = JSON.parse(text);

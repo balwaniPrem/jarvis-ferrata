@@ -33,7 +33,47 @@ export type Element = {
   /** A password field. Its value is never read. */
   secure?: boolean;
   app?: string;
+  /** Where the element is in its application's window, for acting on it in the background. */
+  path?: string;
 };
+
+/** The window Jarvis works in: chosen by application, in front or behind other windows. Its title is never read. */
+export type WindowTarget = {
+  app: string;
+  pid: number;
+  /** The system's number for the window; null when the application is running with no window open. */
+  window: number | null;
+  /** In screen points. */
+  frame: { x: number; y: number; w: number; h: number } | null;
+  /** Whether its application is the one in front. */
+  inFront: boolean;
+};
+
+/**
+ * Working through the applications, not through the person's mouse and keyboard. Nothing here moves the pointer, presses
+ * a key or brings anything to the front, apart from `raise`, which is used only after the person lent the screen.
+ */
+export interface Background {
+  /** The application's window (its main one), or null when the application is not running. */
+  target(app: string): Promise<WindowTarget | null>;
+  /** A picture of that window alone, even behind others. `thumb` is a small copy for the activity panel. */
+  capture(t: WindowTarget, opts: { maxWidth: number; hiddenApps: readonly string[] }): Promise<Frame>;
+  /** The window's elements, each with the path used to act on it. */
+  elements(t: WindowTarget, opts: { max: number }): Promise<Element[] | null>;
+  /** Press an element. Refused when the element at that path is no longer the same one (role and label). */
+  press(t: WindowTarget, el: Element): Promise<void>;
+  setText(t: WindowTarget, el: Element, text: string, how: "replace" | "append" | "insert"): Promise<void>;
+  /** Open an application without bringing it to the front. */
+  start(app: string): Promise<void>;
+  /** Bring the window's application to the front (a borrowed screen, and giving it back). */
+  raise(t: { app: string; pid: number | null }): Promise<void>;
+  menu?(t: WindowTarget, path: readonly string[]): Promise<void>;
+  /** Run one of Jarvis's own fixed app scripts (src/apps), its input on standard input, never in the arguments. */
+  script?(source: string, input: unknown): Promise<string>;
+  openAddress?(url: string, app: string | null): Promise<void>;
+  shortcuts?(): Promise<string[]>;
+  runShortcut?(name: string, input?: string): Promise<string>;
+}
 
 export type Focused = { role: string; label: string; secure: boolean; app: string | null };
 
@@ -46,6 +86,8 @@ export type Frame = {
   height: number;
   /** The screen's size in points. A point is width/screen.w pixels wide in the image. */
   screen: { w: number; h: number };
+  /** A small JPEG of the same picture, for the activity panel. In memory only. */
+  thumb?: Buffer;
 };
 
 export type InputEvent =
@@ -72,6 +114,10 @@ export type ConfirmRequest = {
   reason: string;
   allowLabel?: string;
   denyLabel?: string;
+  /** Exactly what would be sent or done (the message, the recipient), shown in full before the person answers. */
+  details?: string;
+  /** Offer "When I'm idle" as a third answer (a step that borrows the screen). */
+  idleOffered?: boolean;
   /** "pause": Jarvis stopped for the person; "confirm": an action waits for a yes. */
   voiceEligible?: boolean;
   kind?: "confirm" | "pause";
@@ -135,6 +181,8 @@ export interface Platform {
   /** Ask the system for a permission with its own prompt, where it has one. Optional: preview platforms have none. */
   requestPermission?(what: "accessibility" | "screen"): Promise<void>;
   capabilities(): Promise<Capability[]>;
+  /** Working in the background, where the system allows it. Without it, Jarvis uses the mouse and keyboard as before. */
+  readonly background?: Background;
 }
 
 export const SUPPORTED_BROWSERS: Record<Exclude<PlatformName, "fake">, readonly string[]> = {

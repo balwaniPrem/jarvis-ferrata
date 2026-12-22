@@ -95,7 +95,12 @@ export type DashboardOptions = {
     driveAndRedo(): Promise<{ ok: boolean; error?: string }>;
     close(): void;
     /** The person's answer to a "yes" or a pause, in the panel. */
-    confirm?(id: string, ok: boolean): boolean;
+    confirm?(id: string, ok: boolean | "idle"): boolean;
+    /** A small picture from the activity feed, by its item's id. */
+    thumb?(id: number): Buffer | null;
+    stop?(): void;
+    pause?(on: boolean): void;
+    pin?(on: boolean): void;
     dashboard?(): void;
   };
   /** Checks only, present when the app was started with JARVIS_EVIDENCE=1. */
@@ -188,7 +193,7 @@ export function startDashboard(o: DashboardOptions): Promise<{ server: Server; p
         return send(res, 200, "text/html; charset=utf-8", confirmPage({ title: "Send this?", action: 'Click "Send" in Mail', body: "Jarvis wants to do this for you.", reason: 'The button says "Send". Jarvis asks before it may send.' }, { inlineFonts: false }));
       }
       const json = (status: number, body: unknown) => send(res, status, "application/json", JSON.stringify(body));
-      if (url.pathname.startsWith("/api/codex/") || url.pathname.startsWith("/api/connect") || url.pathname.startsWith("/api/setup") || url.pathname.startsWith("/api/permissions") || ["/api/mode", "/api/dock", "/api/ask", "/api/open", "/api/panel", "/api/answer", "/api/redo-drive", "/api/panel/close", "/api/restart", "/api/confirm", "/api/suggestion"].includes(url.pathname) || url.pathname.startsWith("/api/debug/")) {
+      if (url.pathname.startsWith("/api/codex/") || url.pathname.startsWith("/api/connect") || url.pathname.startsWith("/api/setup") || url.pathname.startsWith("/api/permissions") || ["/api/mode", "/api/dock", "/api/ask", "/api/open", "/api/panel", "/api/answer", "/api/redo-drive", "/api/panel/close", "/api/panel/thumb", "/api/stop", "/api/pause", "/api/pin", "/api/wake", "/api/restart", "/api/confirm", "/api/suggestion"].includes(url.pathname) || url.pathname.startsWith("/api/debug/")) {
         // Setup's own requests: the session token, and no other site's origin.
         if (!tokenOk(req.headers["x-jarvis-token"] as string | undefined)) return json(403, { ok: false, error: "Not allowed." });
         const origin = req.headers.origin;
@@ -200,7 +205,28 @@ export function startDashboard(o: DashboardOptions): Promise<{ server: Server; p
       }
       if (req.method === "GET" && url.pathname === "/api/panel") {
         if (!o.panel) return json(404, { ok: false, error: "No panel here." });
-        return json(200, o.panel.get());
+        // Asked several times a second: when nothing changed, only the number comes back.
+        const p = o.panel.get();
+        return json(200, q("since") === String(p.seq) ? { seq: p.seq } : p);
+      }
+      if (req.method === "GET" && url.pathname === "/api/panel/thumb") {
+        const b = o.panel?.thumb?.(Number(q("id")));
+        return b ? json(200, { data: `data:image/jpeg;base64,${b.toString("base64")}` }) : json(404, { ok: false });
+      }
+      if (req.method === "POST" && url.pathname === "/api/stop") { o.panel?.stop?.(); return json(200, { ok: true }); }
+      if (req.method === "POST" && (url.pathname === "/api/pause" || url.pathname === "/api/pin")) {
+        const b = JSON.parse(await readBody(req)) as { on?: boolean };
+        if (url.pathname === "/api/pause") o.panel?.pause?.(b.on === true); else o.panel?.pin?.(b.on === true);
+        return json(200, { ok: true });
+      }
+      if (req.method === "POST" && url.pathname === "/api/wake") {
+        const b = JSON.parse(await readBody(req)) as { on?: boolean };
+        const c = loadConfig(env as NodeJS.ProcessEnv);
+        c.wakeWord = b.on === true;
+        c.wakeNoticeShown = true;
+        saveConfig(c, env as NodeJS.ProcessEnv);
+        o.onSetup?.(c);
+        return json(200, { ok: true });
       }
       if (req.method === "POST" && url.pathname === "/api/answer") {
         const b = JSON.parse(await readBody(req)) as { text?: string };
@@ -214,8 +240,8 @@ export function startDashboard(o: DashboardOptions): Promise<{ server: Server; p
       }
       if (req.method === "POST" && url.pathname === "/api/panel/close") { o.panel?.close(); return json(200, { ok: true }); }
       if (req.method === "POST" && url.pathname === "/api/confirm") {
-        const b = JSON.parse(await readBody(req)) as { id?: string; ok?: boolean };
-        return json(200, { ok: !!o.panel?.confirm?.(String(b.id ?? ""), b.ok === true) });
+        const b = JSON.parse(await readBody(req)) as { id?: string; ok?: boolean; idle?: boolean };
+        return json(200, { ok: !!o.panel?.confirm?.(String(b.id ?? ""), b.ok === true && b.idle === true ? "idle" : b.ok === true) });
       }
       if (req.method === "POST" && url.pathname === "/api/suggestion") { o.panel?.dashboard?.(); return json(200, { ok: true }); }
       if (url.pathname.startsWith("/api/debug/")) {

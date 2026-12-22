@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { parseJson, toElements } from "./macos.ts";
 import { realSys, type Sys } from "./run.ts";
 import { resourcesDir } from "../paths.ts";
-import { CaptureUnavailable, InputUnavailable, normalizeCombo, type Capability, type ConfirmRequest, type Element, type Focused, type Frame, type Front, type InputEvent, type Permission, type Platform, type Watcher } from "./types.ts";
+import { CaptureUnavailable, InputUnavailable, normalizeCombo, type Background, type Capability, type ConfirmRequest, type Element, type Focused, type Frame, type Front, type InputEvent, type Permission, type Platform, type Watcher, type WindowTarget } from "./types.ts";
 
 const XKEYS: Record<string, string> = { cmd: "ctrl", ctrl: "ctrl", alt: "alt", shift: "shift", enter: "Return", esc: "Escape", tab: "Tab", space: "space", backspace: "BackSpace", delete: "BackSpace", forwarddelete: "Delete", left: "Left", right: "Right", up: "Up", down: "Down", home: "Home", end: "End", pageup: "Prior", pagedown: "Next" };
 export const xdotoolCombo = (combo: string) => normalizeCombo(combo).split("+").map((p) => XKEYS[p] ?? p).join("+");
@@ -50,6 +50,28 @@ export class Linux implements Platform {
     return r.ok && v && !(v as { error?: string }).error ? v : null;
   }
 
+  /** Working in a window that is not in front, through AT-SPI's actions. PREVIEW: not yet run on a real desktop. */
+  readonly background: Background = {
+    target: async (app) => { const v = await this.atspi<WindowTarget & { app: string | null }>(["target", app]); return v?.app ? { app: v.app, pid: v.pid, window: v.window ?? null, frame: v.frame ?? null, inFront: v.inFront === true } : null; },
+    capture: async (t, opts) => {
+      // X11 gives a covered window's pixels with whatever is over it: only the window in front is pictured.
+      if (!t.inFront || !t.frame) throw new CaptureUnavailable("Linux gives no picture of a window behind others, so only its controls are sent.");
+      return this.picture(opts, t.frame);
+    },
+    elements: async (t, opts) => { const v = await this.atspi<{ elements: unknown }>(["window-elements", String(t.pid), String(opts.max)]); return v ? toElements(v.elements) : null; },
+    press: (t, el) => this.quietly("press", { pid: t.pid, path: el.path, role: el.role, label: el.label }),
+    setText: (t, el, text, how) => this.quietly("set", { pid: t.pid, path: el.path, role: el.role, label: el.label, text, how, secure: el.secure === true }),
+    start: (app) => this.openApp(app),
+    raise: async (t) => { const pid = t.pid ?? (await this.background.target(t.app))?.pid; if (pid) await this.sys.run("xdotool", ["search", "--onlyvisible", "--pid", String(pid), "windowactivate"], { timeoutMs: 3000 }); },
+  };
+  private async quietly(cmd: string, input: Record<string, unknown>) {
+    const s = atspiScript();
+    if (!s) throw new InputUnavailable("The accessibility helper is missing.");
+    const r = await this.sys.run("python3", [s, cmd], { input: JSON.stringify(input), timeoutMs: 8000 });
+    const v = parseJson<{ ok?: boolean; error?: string }>(r.out);
+    if (!v?.ok) throw new InputUnavailable(v?.error ?? "That could not be done in the background.");
+  }
+
   async foreground(): Promise<Front | null> {
     const r = await this.sys.run("xdotool", ["getactivewindow", "getwindowpid"]);
     const pid = Number(r.out.trim());
@@ -68,7 +90,8 @@ export class Linux implements Platform {
     return r.ok && w && h ? { w, h } : null;
   }
   async privateApps() { return [] as string[]; }
-  async capture(opts: { hiddenApps: readonly string[]; maxWidth: number }): Promise<Frame> {
+  async capture(opts: { hiddenApps: readonly string[]; maxWidth: number }): Promise<Frame> { return this.picture(opts, null); }
+  private async picture(opts: { hiddenApps: readonly string[]; maxWidth: number }, part: { x: number; y: number; w: number; h: number } | null): Promise<Frame> {
     const dir = mkdtempSync(join(tmpdir(), "jarvis-frame-"));
     const raw = join(dir, "raw.png"), out = join(dir, "frame.jpg");
     try {
@@ -85,10 +108,11 @@ export class Linux implements Platform {
           if ([v("X"), v("Y"), v("WIDTH"), v("HEIGHT")].every(Number.isFinite)) draws.push("-draw", `rectangle ${v("X")},${v("Y")} ${v("X") + v("WIDTH")},${v("Y") + v("HEIGHT")}`);
         }
       }
-      const width = Math.min(opts.maxWidth, scr.w);
-      const c = await this.sys.run("convert", [raw, "-fill", "black", ...draws, "-resize", `${width}x`, "-quality", "72", out], { timeoutMs: 10000 });
+      const size = part ? { w: Math.round(part.w), h: Math.round(part.h) } : scr;
+      const width = Math.min(opts.maxWidth, size.w);
+      const c = await this.sys.run("convert", [raw, "-fill", "black", ...draws, ...(part ? ["-crop", `${size.w}x${size.h}+${Math.max(0, Math.round(part.x))}+${Math.max(0, Math.round(part.y))}`, "+repage"] : []), "-resize", `${width}x`, "-quality", "72", out], { timeoutMs: 10000 });
       if (!c.ok) throw new CaptureUnavailable("The picture could not be prepared (ImageMagick's convert).");
-      return { bytes: readFileSync(out), mime: "image/jpeg", width, height: Math.round(scr.h * (width / scr.w)), screen: scr };
+      return { bytes: readFileSync(out), mime: "image/jpeg", width, height: Math.round(size.h * (width / size.w)), screen: size };
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
   async elements(opts: { max: number }): Promise<Element[] | null> {
@@ -161,7 +185,7 @@ export class Linux implements Platform {
     return { stop: () => child.kill() };
   }
   async confirm(req: ConfirmRequest) {
-    const r = await this.sys.run("zenity", ["--question", "--title", "Jarvis is waiting for you", "--ok-label", req.allowLabel ?? "Allow once", "--cancel-label", "Not now", "--text", `${req.title}\n\n${req.action}\n\n${req.reason}`], { timeoutMs: 130000 });
+    const r = await this.sys.run("zenity", ["--question", "--title", "Jarvis is waiting for you", "--ok-label", req.allowLabel ?? "Allow once", "--cancel-label", "Not now", "--text", `${req.title}\n\n${req.action}${req.details ? `\n\n${req.details}` : ""}\n\n${req.reason}`, "--no-markup"], { timeoutMs: 130000 });
     if (r.missing) return null;
     return r.ok;
   }

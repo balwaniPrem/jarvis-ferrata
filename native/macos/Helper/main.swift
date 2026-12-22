@@ -25,6 +25,8 @@
 //   watch [--record] [--capture-text]
 //                                  one JSON line per event: the person's input (never which key), Esc twice,
 //                                  and, while recording a task, clicks, shortcuts and typed-character counts
+//   target, window-capture, window-elements, ax-press, ax-set, ax-menu, raise
+//                                  working in the background: see Background.swift
 //   confirm                        reads {html,width,height,title} from standard input, shows it, prints {"ok":bool}
 //   render --html F|URL --out F [--width W] [--height H] [--wait SECONDS]
 //                                  draws an HTML file, or a page on 127.0.0.1, to a PNG, for documentation
@@ -851,6 +853,23 @@ case "front-edited":
 case "point":
     guard args.count >= 4, let x = num(args[1]), let y = num(args[2]) else { fail("point needs X Y TEXT.") }
     point(x, y, args[3])
+case "target":
+    guard let n = opt("--app") else { fail("target needs --app.") }
+    target(n)
+case "window-capture":
+    guard let p = opt("--pid").flatMap({ Int($0) }), let w = opt("--window").flatMap({ Int($0) }), let o = opt("--out") else { fail("window-capture needs --pid, --window and --out.") }
+    windowCapture(pid: p, window: w, outPath: o, maxWidth: Int(num(opt("--max-width")) ?? 1280), thumb: opt("--thumb"))
+case "window-elements":
+    guard AXIsProcessTrusted() else { fail("Accessibility is not allowed for this program.", code: 4) }
+    guard let p = opt("--pid").flatMap({ Int32($0) }) else { fail("window-elements needs --pid.") }
+    out(["elements": windowElements(pid: p, max: Int(num(opt("--max")) ?? 200))])
+case "ax-press": axPress(readAsk())
+case "ax-set": axSet(readAsk())
+case "ax-menu": axMenu(readAsk())
+case "raise":
+    guard AXIsProcessTrusted() else { fail("Accessibility is not allowed for this program.", code: 4) }
+    guard let p = opt("--pid").flatMap({ Int32($0) }) else { fail("raise needs --pid.") }
+    bringForward(p)
 case "watch": watch()
 case "confirm": confirm()
 case "render": render()

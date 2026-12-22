@@ -12,7 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { parseJson, toElements } from "./macos.ts";
 import { realSys, type Sys } from "./run.ts";
 import { resourcesDir } from "../paths.ts";
-import { CaptureUnavailable, InputUnavailable, normalizeCombo, type Capability, type ConfirmRequest, type Element, type Focused, type Frame, type Front, type InputEvent, type Permission, type Platform, type Watcher } from "./types.ts";
+import { CaptureUnavailable, InputUnavailable, normalizeCombo, type Background, type Capability, type ConfirmRequest, type Element, type Focused, type Frame, type Front, type InputEvent, type Permission, type Platform, type Watcher, type WindowTarget } from "./types.ts";
 
 export function windowsHelper(): string | null {
   const candidates = [process.env.JARVIS_WINDOWS_HELPER, join(dirname(process.execPath), "helper.ps1")];
@@ -36,6 +36,35 @@ export class Windows implements Platform {
     const r = await this.sys.run("powershell.exe", [...PS, this.helper, ...args], { input: opts.input, timeoutMs: opts.timeoutMs ?? 10000 });
     const v = parseJson<T & { error?: string }>(r.out);
     return r.ok && v && !(v as { error?: string }).error ? v : null;
+  }
+
+  /** Working in a window that is not in front, through UI Automation's patterns. PREVIEW: not yet run on a real desktop. */
+  readonly background: Background = {
+    target: async (app) => {
+      const v = await this.h<WindowTarget & { app: string | null }>(["target", "-App", app]);
+      return v?.app ? { app: v.app, pid: v.pid, window: v.window, frame: v.frame, inFront: v.inFront === true } : null;
+    },
+    capture: async (t, opts) => {
+      const dir = mkdtempSync(join(tmpdir(), "jarvis-frame-"));
+      const path = join(dir, "frame.jpg");
+      try {
+        const v = await this.h<{ width: number; height: number; screen: { w: number; h: number } }>(["window-capture", "-ProcessId", String(t.pid), "-Out", path, "-MaxWidth", String(opts.maxWidth)]);
+        if (!v) throw new CaptureUnavailable("That window could not be pictured (it may be minimized).");
+        return { bytes: readFileSync(path), mime: "image/jpeg", width: v.width, height: v.height, screen: v.screen };
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    },
+    elements: async (t, opts) => { const v = await this.h<{ elements: unknown }>(["window-elements", "-ProcessId", String(t.pid), "-Max", String(opts.max)], { timeoutMs: 15000 }); return v ? toElements(v.elements) : null; },
+    press: (t, el) => this.quietly("ax-press", { pid: t.pid, path: el.path, role: el.role, label: el.label }),
+    setText: (t, el, text, how) => this.quietly("ax-set", { pid: t.pid, path: el.path, role: el.role, label: el.label, text, how, secure: el.secure === true }),
+    // Windows lets an application come to the front when it opens; there is no way to ask it not to.
+    start: (app) => this.openApp(app),
+    raise: async (t) => { const pid = t.pid ?? (await this.background.target(t.app))?.pid; if (pid) await this.h(["raise", "-ProcessId", String(pid)]); },
+  };
+  private async quietly(cmd: string, input: Record<string, unknown>) {
+    if (!this.helper) throw new InputUnavailable("The Windows helper is missing.");
+    const r = await this.sys.run("powershell.exe", [...PS, this.helper, cmd], { input: JSON.stringify(input), timeoutMs: 15000 });
+    const v = parseJson<{ ok?: boolean; error?: string }>(r.out);
+    if (!v?.ok) throw new InputUnavailable(v?.error ?? "That could not be done in the background.");
   }
 
   async foreground(): Promise<Front | null> {

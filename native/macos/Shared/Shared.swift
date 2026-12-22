@@ -9,7 +9,9 @@ let jarvisEventMarker: Int64 = 0x4A41_5256
 
 /// A panel that drops any event Jarvis posted. A confirm window must only ever be answered by the person.
 final class PersonOnlyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// The activity panel sits over the person's work: it takes the keyboard only while they are typing in one of its boxes.
+    var keyboard = true
+    override var canBecomeKey: Bool { keyboard }
     override func sendEvent(_ event: NSEvent) {
         if let cg = event.cgEvent, cg.getIntegerValueField(.eventSourceUserData) == jarvisEventMarker { return }
         // A click on Jarvis's window makes it key, so what the person types next lands in Jarvis's box, not in the app
@@ -18,10 +20,23 @@ final class PersonOnlyPanel: NSPanel {
         if event.type == .leftMouseDown || event.type == .rightMouseDown {
             appLog("window click active=\(NSApp.isActive) key=\(isKeyWindow)")
             if !styleMask.contains(.nonactivatingPanel) && !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-            if !isKeyWindow { makeKey() }
+            if !isKeyWindow && keyboard { makeKey() }
         }
         super.sendEvent(event)
     }
+}
+
+/// A page whose buttons work on the first click, without its window taking the keyboard.
+final class QuietWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// The strip along the top of the activity panel that drags it.
+final class DragStrip: NSView {
+    var onMoved: (() -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event); onMoved?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
 
 /// A small window that shows an HTML page Jarvis wrote and reports the button the person pressed. The page posts
@@ -42,17 +57,35 @@ final class WebPanel: NSObject, WKScriptMessageHandler, NSWindowDelegate, WKNavi
     private var fallback: NSTextField?
 
     /// `html` is a page, or the address of a page Jarvis serves on 127.0.0.1.
-    init(html: String, width: CGFloat, height: CGFloat, title: String, floating: Bool) {
+    /// `quiet` is the activity panel: no title bar, rounded, dragged by its top, and never key unless asked to be.
+    let strip = DragStrip()
+    init(html: String, width: CGFloat, height: CGFloat, title: String, floating: Bool, quiet: Bool = false) {
         let config = WKWebViewConfiguration()
         let controller = WKUserContentController()
         config.userContentController = controller
-        web = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: config)
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
+        web = quiet ? QuietWebView(frame: frame, configuration: config) : WKWebView(frame: frame, configuration: config)
         panel = PersonOnlyPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-                                styleMask: floating ? [.titled, .closable, .nonactivatingPanel] : [.titled, .closable], backing: .buffered, defer: false)
+                                styleMask: quiet ? [.borderless, .nonactivatingPanel] : floating ? [.titled, .closable, .nonactivatingPanel] : [.titled, .closable], backing: .buffered, defer: false)
         super.init()
         controller.add(self, name: "jarvis")
         panel.title = title
-        panel.contentView = web
+        if quiet {
+            let box = NSView(frame: frame)
+            box.wantsLayer = true
+            box.layer?.cornerRadius = 18
+            box.layer?.masksToBounds = true
+            box.addSubview(web)
+            strip.frame = NSRect(x: 0, y: height - 40, width: width - 170, height: 40)
+            strip.autoresizingMask = [.minYMargin]
+            box.addSubview(strip)
+            panel.contentView = box
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.keyboard = false
+            panel.hidesOnDeactivate = false
+        } else { panel.contentView = web }
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         if floating { panel.level = .floating }
@@ -149,11 +182,29 @@ final class WebPanel: NSObject, WKScriptMessageHandler, NSWindowDelegate, WKNavi
 
     func close() { panel.orderOut(nil); panel.close() }
 
+    /// The person clicked into one of the panel's boxes: it takes the keyboard, without Jarvis coming forward.
+    func takeKeyboard() { panel.keyboard = true; panel.makeKey(); panel.makeFirstResponder(web) }
+    /// The person asked to type: the keyboard, with the cursor in the box that is waiting.
+    func readyToType() {
+        takeKeyboard()
+        let js = "(function(){var q=document.getElementById('q'),i=document.getElementById(q&&!q.hidden?'qInput':'ask');if(i)i.focus()})()"
+        for wait in [0.05, 0.6] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in guard let self = self, self.panel.isKeyWindow else { return }; self.web.evaluateJavaScript(js, completionHandler: nil) } }
+    }
+    /// Done typing: the keyboard goes back to the application the person was in.
+    func giveKeyboardBack() {
+        panel.keyboard = false
+        guard panel.isKeyWindow else { return }
+        // Only leaving the screen makes a panel stop being key while another application is in front.
+        panel.orderOut(nil); panel.orderFrontRegardless()
+    }
+
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         if let s = message.body as? String { onMessage?(s) }
     }
 
     func windowWillClose(_ notification: Notification) { onClose?() }
+    /// The person clicked back into their own application: the panel is quiet again until they click into a box.
+    func windowDidResignKey(_ notification: Notification) { if panel.styleMask.contains(.nonactivatingPanel) && !panel.styleMask.contains(.titled) { panel.keyboard = false } }
 }
 
 /// Records the microphone to a 16 kHz mono WAV file, for push to talk.

@@ -65,8 +65,8 @@ export const nodeSocket: SocketFactory = (url, headers) => {
 };
 
 export const TOOL_DEFS = [
-  { name: "look", description: "See what is on the screen now: the application in front and its buttons, fields and labels, numbered.", parameters: { type: "object", properties: {}, required: [] as string[] } },
-  { name: "act", description: "Do one thing on the screen, as one Jarvis command line: open \"App\", click #N, type \"text\", press cmd+s, scroll down 5, point #N \"text\", wait 1. Consequential actions wait for the person's yes.", parameters: { type: "object", properties: { command: { type: "string", description: "One Jarvis command line." } }, required: ["command"] } },
+  { name: "look", description: "See an application's window now: its buttons, fields and labels, numbered. Name the application, or leave it out for the one in front.", parameters: { type: "object", properties: { app: { type: "string" } }, required: [] as string[] } },
+  { name: "act", description: "Do one thing, as one Jarvis command line. In the background, to prefer: start \"App\", tap #N, fill #N \"text\", append #N \"text\", menu \"File > New\" in \"App\", app mail.draft {\"to\":\"...\",\"subject\":\"...\",\"body\":\"...\"}, app calendar.add {\"title\":\"...\",\"start\":\"2026-12-22T15:00\",\"end\":\"2026-12-22T15:30\"}. With the person's own mouse and keyboard, which asks them each time: click X Y, type \"text\", press cmd+s, scroll down 5. Consequential actions wait for the person's yes.", parameters: { type: "object", properties: { command: { type: "string", description: "One Jarvis command line." } }, required: ["command"] } },
   { name: "stop", description: "Stop the current work at once, when the person says stop.", parameters: { type: "object", properties: {}, required: [] as string[] } },
 ];
 

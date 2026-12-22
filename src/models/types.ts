@@ -1,7 +1,9 @@
 /** What every model client takes and gives. One request: a system prompt, messages with text and pictures. */
 export type Part = { type: "text"; text: string } | { type: "image"; mime: string; data: string };
 export type Message = { role: "user" | "assistant"; parts: Part[] };
-export type ChatRequest = { system: string; messages: Message[]; maxTokens?: number; signal?: AbortSignal };
+export type ChatRequest = { system: string; messages: Message[]; maxTokens?: number; signal?: AbortSignal;
+  /** The answer as it is written, piece by piece, where the provider streams. The whole answer still comes back at the end. */
+  onText?: (piece: string) => void };
 
 export type ProviderId = "codex" | "compatible" | "openai" | "anthropic" | "gemini" | "openrouter" | "demo";
 /** In the order setup offers them: an account sign-in first, then a local model, then API keys, then the demo. */
@@ -15,7 +17,7 @@ export interface Model {
   complete(req: ChatRequest): Promise<string>;
 }
 
-export type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body: string | FormData; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body: string | FormData; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; body?: ReadableStream<Uint8Array> | null; headers?: { get(name: string): string | null } }>;
 
 export class ModelError extends Error {}
 

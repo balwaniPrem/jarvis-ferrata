@@ -20,6 +20,8 @@ import { PROVIDER_NAMES, needsKey, parseModelSpec } from "./models/index.ts";
 import { transcribe } from "./models/speech.ts";
 import { PROVIDERS, type ProviderId } from "./models/types.ts";
 import { McpServer, serveStdio } from "./mcp/server.ts";
+import { McpHub, readServers } from "./mcp/client.ts";
+import { VOICE_ID } from "./voice/speak.ts";
 import { dataDir, helperPath } from "./paths.ts";
 import { managedPolicyPath } from "./paths.ts";
 import { listRecordings, readRecording, startRecording, taskFromRecording } from "./teach/teach.ts";
@@ -60,6 +62,12 @@ Your model
   jarvis model url <provider> <address>    the server address for compatible or openrouter
   jarvis disclose [<provider>] [--accept]  what is sent to the provider, in plain words
 
+Voice
+  jarvis voice                             which voice speaks the replies
+  jarvis voice use mac|openai:<voice>|custom
+  jarvis voice custom <address> <voice> [--model <id>]
+                                           a text-to-speech server of your own (OpenAI's /audio/speech shape)
+
 Activity (on this computer only)
   jarvis watch                             record activity while this runs
   jarvis today [--date YYYY-MM-DD]         the day in plain words
@@ -76,7 +84,9 @@ Other
 
 Anthropic does not offer Claude sign-in to other apps: to use a Claude plan, connect Claude to Jarvis (jarvis connect).
 
-Stopping: Esc twice stops everything. Touching the mouse or keyboard pauses a live task.`;
+Stopping: Esc twice stops everything. On a Mac, Jarvis works in the background while you keep
+using it, and asks each time a step needs your own mouse and keyboard. On Windows and Linux, a step that uses them is
+paused when you touch them.`;
 
 type Args = { _: string[]; flags: Map<string, string | true>; multi: Map<string, string[]> };
 export function parseArgs(argv: string[]): Args {
@@ -128,7 +138,7 @@ function cliAsker(ctx: Ctx): Asker {
   return async (req) => {
     const r = await ctx.platform.confirm(req);
     if (r !== null) return r;
-    const a = await prompt(`\n${req.title}\n  ${req.action}\n  ${req.reason}\nAllow once? Type yes to allow: `);
+    const a = await prompt(`\n${req.title}\n  ${req.action}${req.details ? `\n${req.details.replace(/^/gm, "    ")}` : ""}\n  ${req.reason}\nAllow once? Type yes to allow: `);
     return a?.trim().toLowerCase() === "yes";
   };
 }
@@ -139,9 +149,10 @@ function printEvent(e: LoopEvent, mode: Mode) {
     case "plan": say(`${mode === "dry" ? "Plan" : "Next"}: ${e.lines.length} command${e.lines.length === 1 ? "" : "s"}.${e.ignored.map((i) => `\n  ignored: ${i.line} (${i.why})`).join("")}`); break;
     case "command": {
       const d = mode === "dry" ? (e.decision === "ask" ? "would ask you first" : e.decision === "deny" ? "refused" : "would run") : `${e.decision}, ${e.outcome}`;
-      say(`  ${e.command}: ${d}${e.decision !== "allow" || e.outcome === "failed" ? `. ${e.text}` : ""}`);
+      say(`  ${e.what ?? e.command}: ${d}${e.decision !== "allow" || e.outcome === "failed" ? `. ${e.text}` : ""}`);
       break;
     }
+    case "note": say(`  ${e.text}`); break;
     case "say": say(`Jarvis: ${e.text}`); break;
     case "paused": say(`Paused: ${e.why}.`); break;
     case "resumed": say("Going on."); break;
@@ -174,15 +185,17 @@ async function runCommand(ctx: Ctx, task: string, args: Args, extra: { context?:
     } else { say((e as Error).message); return 2; }
   }
   if (ctx.platform.preview) say(`Note: ${ctx.platform.name} support is a preview and has not been run on a real machine yet.`);
-  say(`${mode === "dry" ? "Dry run" : mode === "guide" ? "Guide" : "Live"} with ${PROVIDER_NAMES[model.provider]}${model.provider === "demo" ? "" : ` (${model.model})`}.${mode === "drive" ? " Esc twice stops; touching the mouse or keyboard pauses." : mode === "dry" ? " Nothing on the screen changes. Add --live to act." : ""}`);
+  say(`${mode === "dry" ? "Dry run" : mode === "guide" ? "Guide" : "Live"} with ${PROVIDER_NAMES[model.provider]}${model.provider === "demo" ? "" : ` (${model.model})`}.${mode === "drive" ? ctx.platform.background ? " Jarvis works in the background: keep using your computer. Esc twice stops." : " Esc twice stops; touching the mouse or keyboard pauses." : mode === "dry" ? " Nothing on the screen changes. Add --live to act." : ""}`);
   const stop = { stopped: false };
   process.once("SIGINT", () => { stop.stopped = true; say("\nStopping."); });
+  const servers = readServers();
+  const mcp = new McpHub(servers.servers, servers.problem);
   const r = await runTask({
-    task, mode, model, platform: ctx.platform, policy: ctx.policy, store: ctx.store, ask: cliAsker(ctx), stopSignal: stop,
+    mcp, task, mode, model, platform: ctx.platform, policy: ctx.policy, store: ctx.store, ask: cliAsker(ctx), stopSignal: stop,
     maxSteps: Number(args.flags.get("--max-steps")) || ctx.config.maxSteps, context: extra.context,
     answer: async (q) => { say(`\nJarvis asks: ${q}`); const a = await prompt("Your answer (empty to stop): "); return a && a.trim() ? a.trim() : null; },
     report: (e) => printEvent(e, mode),
-  });
+  }).finally(() => mcp.close());
   return r.status === "failed" || r.status === "refused" ? 1 : 0;
 }
 
@@ -208,6 +221,9 @@ async function doctor(ctx: Ctx): Promise<number> {
   if (needsKey(p)) say(`  API key: ${(await ctx.secrets.get(p).catch(() => null)) ? `saved in ${ctx.secrets.where}` : `not set (jarvis model key ${p})`}`);
   say(`  What is sent: ${hasAccepted(p, ctx.config) ? "read and accepted" : `not read yet (jarvis disclose ${p})`}`);
   say(`  Voice: ${ctx.config.speech.provider === "none" ? "off (typing works)" : ctx.config.speech.provider}`);
+  const servers = readServers();
+  if (servers.problem) say(`  MCP servers: ${servers.problem}`);
+  else if (Object.keys(servers.servers).length) say(`  MCP servers connected to Jarvis: ${Object.keys(servers.servers).join(", ")}`);
   say("\nPolicy:");
   say(`  From: ${ctx.policy.sources.join(", ")}`);
   say(`  Always waits for you: ${ctx.policy.alwaysWait.join(", ")}`);
@@ -285,6 +301,24 @@ export async function main(argv: string[]): Promise<number> {
         try { const u = new URL(rest[2] ?? ""); ctx.config.models[p].baseUrl = u.toString().replace(/\/+$/, ""); } catch { say("That is not a web address."); return 2; }
         saveConfig(ctx.config);
         say(`${p} at ${ctx.config.models[p].baseUrl}. What is sent there will be shown again before the next task.`);
+        return 0;
+      }
+      say(HELP); return 2;
+    }
+    case "voice": {
+      const sub = rest[0];
+      if (!sub) { say(ctx.config.voiceOut ? `Replies are spoken by ${ctx.config.voiceOut === "custom" ? `your custom voice (${ctx.config.customVoice?.voice})` : `OpenAI (${ctx.config.voiceOut.slice(7)})`}. Their words go to that server.` : "Replies are spoken by this Mac's own voice. Choose which one in the menu, under Jarvis's voice."); return 0; }
+      if (sub === "use") {
+        const id = rest[1] === "mac" ? "" : rest[1] ?? "?";
+        if (id && !VOICE_ID.test(id)) { say("Choose mac, openai:<voice> (for example openai:ballad) or custom."); return 2; }
+        ctx.config.voiceOut = id; saveConfig(ctx.config);
+        say(id ? "Saved. The words of each reply go to that voice's server. Restart Jarvis to use it." : "Saved: this Mac's own voice. Restart Jarvis to use it.");
+        return 0;
+      }
+      if (sub === "custom") {
+        try { const u = new URL(rest[1] ?? ""); if (!/^https?:$/.test(u.protocol) || !rest[2]) throw new Error(); ctx.config.customVoice = { baseUrl: u.toString().replace(/\/+$/, ""), voice: rest[2], model: (args.flags.get("--model") as string | undefined) ?? "tts-1" }; } catch { say("Usage: jarvis voice custom <address> <voice> [--model <id>]"); return 2; }
+        ctx.config.voiceOut = "custom"; saveConfig(ctx.config);
+        say("Saved. Only use a voice you have the right to use. Restart Jarvis to use it.");
         return 0;
       }
       say(HELP); return 2;

@@ -3,6 +3,8 @@
 # One command per call, JSON out, the same commands as the macOS helper:
 #   front | screen | idle | capture -Out F -MaxWidth N -Hide a,b | elements -Max N | element-at X Y | focused
 #   click X Y [-Button right] [-Count 2] | type (text on standard input) | key COMBO | scroll DX DY
+#   target -App NAME | window-capture -ProcessId N -Out F -MaxWidth N | window-elements -ProcessId N -Max N
+#   ax-press | ax-set (JSON on standard input) | raise -ProcessId N       working in a window that is not in front
 #   point X Y TEXT | watch | confirm (JSON on standard input) | running
 #
 # Input goes through SendInput, every event marked with Jarvis's marker in dwExtraInfo, so the watcher (a low-level
@@ -30,6 +32,9 @@ public static class J {
   [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
   static INPUT Key(ushort vk, ushort scan, uint flags) { var i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = flags; i.u.ki.dwExtraInfo = (IntPtr)MARKER; return i; }
@@ -81,6 +86,22 @@ function Describe($el) {
     if ($c.HasKeyboardFocus) { $d.focused = $true }
     return $d
   } catch { return $null }
+}
+
+function Arg($name, $default) { $i = [array]::IndexOf($Rest, $name); if ($i -ge 0) { $Rest[$i + 1] } else { $default } }
+function Same-Element($q) {
+  # The element at a path, only when it is still the one that was judged: the same role and name.
+  $p = Get-Process -Id ([int]$q.pid) -ErrorAction SilentlyContinue
+  if (-not $p -or $p.MainWindowHandle -eq 0) { Fail 'That window is not open any more.' }
+  $w = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $el = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+  foreach ($part in ([string]$q.path).Split('.')) {
+    $el = $w.GetFirstChild($el); for ($n = 0; $n -lt [int]$part -and $el; $n++) { $el = $w.GetNextSibling($el) }
+    if (-not $el) { Fail 'The window changed since Jarvis looked, so nothing was done.' }
+  }
+  $d = Describe $el
+  if (-not $d -or $d.role -ne $q.role -or $d.label -ne $q.label) { Fail 'The window changed since Jarvis looked, so nothing was done.' }
+  return $el
 }
 
 $vk = @{ enter = 0x0D; tab = 0x09; space = 0x20; backspace = 0x08; delete = 0x2E; forwarddelete = 0x2E; esc = 0x1B; left = 0x25; up = 0x26; right = 0x27; down = 0x28; home = 0x24; end = 0x23; pageup = 0x21; pagedown = 0x22 }
@@ -141,6 +162,64 @@ switch ($Command) {
   }
   'scroll' { [J]::Scroll([int]$Rest[0], [int]$Rest[1]); Out-Json @{ ok = $true } }
   'release-all' { [J]::ReleaseAll(); Out-Json @{ ok = $true } }
+  'target' {
+    $name = Arg '-App' ''
+    $all = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 })
+    $p = $all | Where-Object { $_.Description -eq $name -or $_.ProcessName -eq $name } | Select-Object -First 1
+    if (-not $p) { $p = $all | Where-Object { $_.Description -like "* $name" } | Select-Object -First 1 }
+    # Jarvis's own windows (this helper draws the confirm window) are never worked in.
+    if (-not $p -or $p.ProcessName -match '^(powershell|pwsh|jarvis.*)$') { Out-Json @{ app = $null } }
+    else {
+      $r = New-Object J+RECT; [void][J]::GetWindowRect($p.MainWindowHandle, [ref]$r)
+      $f = Front-Process
+      Out-Json @{ app = $(if ($p.Description) { $p.Description } else { $p.ProcessName }); pid = $p.Id; window = 1; inFront = ($f -and $f.Id -eq $p.Id); frame = @{ x = $r.Left; y = $r.Top; w = $r.Right - $r.Left; h = $r.Bottom - $r.Top } }
+    }
+  }
+  'window-capture' {
+    $p = Get-Process -Id ([int](Arg '-ProcessId' 0)); $out = Arg '-Out' ''; $maxW = [int](Arg '-MaxWidth' 1280)
+    if ([J]::IsIconic($p.MainWindowHandle)) { Fail 'That window is minimized, so it has no picture.' }
+    $r = New-Object J+RECT; [void][J]::GetWindowRect($p.MainWindowHandle, [ref]$r)
+    $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+    # The window draws itself (PW_RENDERFULLCONTENT), so nothing over it is in the picture.
+    $bmp = New-Object System.Drawing.Bitmap $w, $h; $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+    $ok = [J]::PrintWindow($p.MainWindowHandle, $dc, 2); $g.ReleaseHdc($dc)
+    if (-not $ok) { Fail 'That window could not be pictured.' }
+    $scale = [math]::Min(1.0, $maxW / $w); $sw = [int]($w * $scale); $sh = [int]($h * $scale)
+    (New-Object System.Drawing.Bitmap $bmp, $sw, $sh).Save($out, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    Out-Json @{ width = $sw; height = $sh; screen = @{ w = $w; h = $h } }
+  }
+  'window-elements' {
+    $p = Get-Process -Id ([int](Arg '-ProcessId' 0)); $max = [int](Arg '-Max' 200)
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $list = New-Object System.Collections.ArrayList; $queue = New-Object System.Collections.Queue
+    $queue.Enqueue(@([System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle), ''))
+    $deadline = (Get-Date).AddSeconds(3)
+    while ($queue.Count -gt 0 -and $list.Count -lt $max -and (Get-Date) -lt $deadline) {
+      $el, $path = $queue.Dequeue()
+      $d = Describe $el; if ($path -and $d -and ($d.label -or $d.role -eq 'Edit')) { $d.path = $path; [void]$list.Add($d) }
+      $n = 0; $c = $walker.GetFirstChild($el)
+      while ($c -and $n -lt 400) { $queue.Enqueue(@($c, $(if ($path) { "$path.$n" } else { "$n" }))); $n++; $c = $walker.GetNextSibling($c) }
+    }
+    Out-Json @{ elements = @($list) }
+  }
+  'ax-press' {
+    $el = Same-Element ([Console]::In.ReadToEnd() | ConvertFrom-Json); $x = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$x)) { $x.Invoke() }
+    elseif ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$x)) { $x.Toggle() }
+    elseif ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$x)) { $x.Select() }
+    elseif ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$x)) { $x.Expand() }
+    else { Fail 'That control does not take a press in the background.' }
+    Out-Json @{ ok = $true }
+  }
+  'ax-set' {
+    $q = [Console]::In.ReadToEnd() | ConvertFrom-Json; $el = Same-Element $q; $x = $null
+    if ($el.Current.IsPassword -and -not $q.secure) { Fail 'That is a password field.' }
+    if (-not $el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$x) -or $x.Current.IsReadOnly) { Fail 'That field does not take text in the background.' }
+    $before = [string]$x.Current.Value
+    if ($q.how -eq 'insert' -and $before) { Fail 'That field does not take text at its cursor in the background.' }
+    $x.SetValue($(if ($q.how -eq 'replace') { [string]$q.text } else { $before + [string]$q.text })); Out-Json @{ ok = $true }
+  }
+  'raise' { $p = Get-Process -Id ([int](Arg '-ProcessId' 0)); Out-Json @{ ok = [J]::SetForegroundWindow($p.MainWindowHandle) } }
   'point' {
     $f = New-Object System.Windows.Forms.Form
     $f.FormBorderStyle = 'None'; $f.TopMost = $true; $f.ShowInTaskbar = $false; $f.BackColor = [System.Drawing.Color]::FromArgb(17, 17, 17); $f.ForeColor = [System.Drawing.Color]::White
@@ -154,7 +233,7 @@ switch ($Command) {
     $f = New-Object System.Windows.Forms.Form
     $f.Text = 'Jarvis is waiting for you'; $f.Width = 480; $f.Height = 300; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'
     $f.BackColor = [System.Drawing.Color]::White; $f.Font = New-Object System.Drawing.Font 'Segoe UI', 10
-    $l = New-Object System.Windows.Forms.Label; $l.Text = "$($req.title)`n`n$($req.action)`n`n$($req.reason)"; $l.Dock = 'Top'; $l.Height = 180; $l.Padding = '16,16,16,0'
+    $l = New-Object System.Windows.Forms.Label; $l.Text = "$($req.title)`n`n$($req.action)`n`n$(if ($req.details) { "$($req.details)`n`n" })$($req.reason)"; $l.AutoEllipsis = $true; $l.Dock = 'Top'; $l.Height = 180; $l.Padding = '16,16,16,0'
     $no = New-Object System.Windows.Forms.Button; $no.Text = 'Not now'; $no.DialogResult = 'Cancel'; $no.Left = 250; $no.Top = 200; $no.Width = 100
     $yes = New-Object System.Windows.Forms.Button; $yes.Text = $(if ($req.allowLabel) { $req.allowLabel } else { 'Allow once' }); $yes.DialogResult = 'OK'; $yes.Left = 360; $yes.Top = 200; $yes.Width = 100
     $f.Controls.AddRange(@($l, $no, $yes)); $f.AcceptButton = $no; $f.CancelButton = $no

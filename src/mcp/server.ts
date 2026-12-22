@@ -1,16 +1,20 @@
 /**
  * Jarvis as an MCP server, over standard input and output, one JSON-RPC message a line. Written by hand: no SDK.
  *
- * Tools: screenshot, screen_elements, click, type, key, scroll, open_app, activity_summary, run_task. Every tool
+ * Tools: screenshot, screen_elements, click, type, key, scroll, open_app, activity_summary, run_task; and where Jarvis can
+ * work in the background, press_element, set_field, choose_menu, start_app, app_action and run_shortcut. Every tool
  * that acts goes through the same gate as the agent loop. The server starts in dry run: tools that act say what they
  * would do and do nothing, unless it was started with --live. Confirmations go to the person in a window of
- * Jarvis's own, never to the model that called the tool. Esc twice stops acting for 30 seconds; while the person is
- * using the keyboard or mouse, acting tools wait their turn and say so.
+ * Jarvis's own, never to the model that called the tool. Esc twice stops acting for 30 seconds. In the background the
+ * person keeps their mouse and keyboard; a tool that needs them asks each time. Elsewhere, acting tools wait while the
+ * person is using them, and say so.
  */
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { act, type Asker } from "../agent/act.ts";
-import type { Command } from "../agent/commands.ts";
+import { NEEDS_SCREEN, type Command } from "../agent/commands.ts";
+import { actionsText } from "../apps/catalog.ts";
+import { inBackground } from "../agent/loop.ts";
 import { observe, type Observation } from "../agent/observe.ts";
 import { observationText } from "../agent/prompt.ts";
 import { runTask } from "../agent/loop.ts";
@@ -41,6 +45,17 @@ export const TOOLS = [
   { name: "run_task", description: "Give Jarvis a whole task to do with the model the person chose in Jarvis. Dry run unless the server was started with --live. Guide mode points and explains without acting.", inputSchema: obj({ task: { type: "string", maxLength: 2000 }, mode: { type: "string", enum: ["dry", "drive", "guide"] } }, ["task"]) },
 ] as const;
 
+const app = { type: "string", description: "The application whose window to work in, in front or behind others." };
+/** Offered where the platform can work in the background. */
+export const BACKGROUND_TOOLS = (actions: string) => [
+  { name: "press_element", description: "Press a button, link, checkbox, tab or row in the background, by its number from the last screenshot or screen_elements. The person's mouse is not used.", inputSchema: obj({ element: { type: "integer", minimum: 1 } }, ["element"]) },
+  { name: "set_field", description: "Put text in a field in the background, by its number. how: replace (default) or append.", inputSchema: obj({ element: { type: "integer", minimum: 1 }, text: { type: "string", maxLength: 20000 }, how: { type: "string", enum: ["replace", "append"] } }, ["element", "text"]) },
+  { name: "choose_menu", description: 'Choose a menu item in the background, for example ["File", "New Note"] in Notes.', inputSchema: obj({ app, path: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 6 } }, ["app", "path"]) },
+  { name: "start_app", description: "Open an application without bringing it to the front.", inputSchema: obj({ name: { type: "string" } }, ["name"]) },
+  { name: "app_action", description: `Work through an application directly, in the background. Sending and deleting wait for the person. Actions and their arguments:\n${actions}`, inputSchema: obj({ action: { type: "string" }, args: { type: "object" } }, ["action"]) },
+  { name: "run_shortcut", description: "Run one of the person's Shortcuts by name. Always waits for the person.", inputSchema: obj({ name: { type: "string" }, input: { type: "string", maxLength: 5000 } }, ["name"]) },
+] as const;
+
 export type McpOptions = {
   platform: Platform;
   policy: Policy;
@@ -57,6 +72,8 @@ export class McpServer {
   private readonly session = `mcp-${randomUUID()}`;
   private step = 0;
   private obs: Observation | null = null;
+  /** The application being worked in, named by the last look. */
+  private working: string | null = null;
   private readonly executed = new Set<string>();
   private watcher: Watcher | null = null;
   private watchError: string | null = null;
@@ -65,6 +82,23 @@ export class McpServer {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(o: McpOptions) { this.o = o; }
+
+  private get bg() { return this.o.platform.background; }
+  private tools(): readonly { name: string; description: string; inputSchema: Json }[] {
+    if (!this.bg) return TOOLS;
+    const look = { app };
+    return [...TOOLS.map((t) => (t.name === "screenshot"
+      ? { ...t, description: "A picture of one application's window, even behind other windows, plus its elements, numbered. Name the application, or leave it out for the one in front. Hidden applications and private browser windows give nothing. Coordinates for click are pixels in this picture.", inputSchema: obj({ ...look, max_width: { type: "integer", minimum: 320, maximum: 2560 } }) }
+      : t.name === "screen_elements" ? { ...t, description: "The buttons, fields and labels in one application's window, numbered. No picture is taken.", inputSchema: obj(look) }
+      : ["click", "type", "key", "scroll"].includes(t.name) ? { ...t, description: `${t.description} Uses the person's own mouse or keyboard, so it asks them every time: prefer press_element, set_field, choose_menu or app_action.` }
+      : t)), ...BACKGROUND_TOOLS(actionsText(this.bg))];
+  }
+  private async look(opts: { maxWidth?: number; picture?: boolean }, name: unknown): Promise<Observation> {
+    if (typeof name === "string" && name.trim()) this.working = name.trim();
+    const o = await observe(this.o.platform, this.o.policy, { ...opts, ...(this.bg ? { app: this.working } : {}) });
+    if (o.target) this.working = o.target.app;
+    return o;
+  }
 
   private get mode() { return this.o.live ? ("drive" as const) : ("dry" as const); }
   private ask: Asker = async (req) => (this.o.ask ? this.o.ask(req) : (await this.o.platform.confirm(req)) === true);
@@ -105,11 +139,11 @@ export class McpServer {
         });
       }
       case "ping": return reply({});
-      case "tools/list": return reply({ tools: TOOLS });
+      case "tools/list": return reply({ tools: this.tools() });
       case "tools/call": {
         const name = String(msg.params?.name ?? "");
         const args = (msg.params?.arguments ?? {}) as Json;
-        if (!TOOLS.some((t) => t.name === name)) return error(-32602, `Unknown tool: ${name}`);
+        if (!this.tools().some((t) => t.name === name)) return error(-32602, `Unknown tool: ${name}`);
         try {
           const content = await this.call(name, args);
           return reply({ content: content.content, isError: content.isError ?? false });
@@ -125,17 +159,28 @@ export class McpServer {
 
   private text(t: string, isError = false) { return { content: [{ type: "text", text: t }] as Content[], isError }; }
 
-  private async acting(c: Command) {
+  private async acting(command: Command) {
+    let c = command;
+    if (this.bg) {
+      // These name an element or a place in the last look: look again when there is none.
+      if (!this.obs && (NEEDS_SCREEN.has(c.op) || c.op === "tap" || c.op === "fill")) {
+        if (c.op === "tap" || c.op === "fill") return this.text("Look first (screenshot or screen_elements): the window may have changed, and element numbers from before no longer count.", true);
+        this.obs = await this.look({ picture: false }, null);
+      }
+      if (this.obs) c = inBackground(c, this.obs, "");
+      if (command.op === "open") c = command;
+    }
     if (this.o.live) {
       if (!this.watcher) return this.text(`Jarvis will not act: it cannot watch for Esc twice or for the person taking over. ${this.watchError ?? ""}`.trim(), true);
       if (Date.now() < this.stoppedUntil) return this.text("Stopped: the person pressed Esc twice. Acting tools are refused for 30 seconds.", true);
-      if (Date.now() - this.lastPersonInput < 2000) return this.text("Paused: the person is using the keyboard or mouse. Try again in a moment.", true);
+      if (!this.bg && Date.now() - this.lastPersonInput < 2000) return this.text("Paused: the person is using the keyboard or mouse. Try again in a moment.", true);
     }
     this.step++;
-    const r = await act(c, { platform: this.o.platform, policy: this.o.policy, store: this.o.store, mode: this.mode, ask: this.ask, obs: this.obs, task: this.session, step: this.step, index: 0, executed: this.executed });
+    const r = await act(c, { platform: this.o.platform, policy: this.o.policy, store: this.o.store, mode: this.mode, ask: this.ask, obs: this.obs, task: this.session, step: this.step, index: 0, executed: this.executed, background: this.bg, stopped: () => Date.now() < this.stoppedUntil });
     this.o.store.turn("mcp.tool", `${c.op}: ${r.outcome}`, { task: this.session, tool: c.op, decision: r.verdict.decision, outcome: r.outcome }, "agent");
     // The screen changed: element numbers from before no longer count.
     if (r.outcome === "done") this.obs = null;
+    if (r.outcome === "done" && (c.op === "start" || c.op === "open" || (c.op === "menu" && c.app))) this.working = c.app!;
     const prefix = this.mode === "dry" ? "Dry run. " : "";
     const ok = r.outcome === "done" || r.outcome === "planned" || r.outcome === "noop";
     return this.text(`${prefix}${r.text}${r.output ? `\n${r.output}` : ""}\nGate: ${r.verdict.decision}. ${r.verdict.reason}`, !ok);
@@ -145,13 +190,13 @@ export class McpServer {
     const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     switch (name) {
       case "screenshot": {
-        this.obs = await observe(this.o.platform, this.o.policy, { maxWidth: num(a.max_width) ?? 1280 });
+        this.obs = await this.look({ maxWidth: num(a.max_width) ?? 1280 }, a.app);
         const content: Content[] = [{ type: "text", text: observationText("(from the MCP client)", this.mode, this.obs) }];
         if (this.obs.frame) content.unshift({ type: "image", data: this.obs.frame.bytes.toString("base64"), mimeType: this.obs.frame.mime });
         return { content };
       }
       case "screen_elements": {
-        this.obs = await observe(this.o.platform, this.o.policy, { picture: false });
+        this.obs = await this.look({ picture: false }, a.app);
         return this.text(observationText("(from the MCP client)", this.mode, this.obs));
       }
       case "click": {
@@ -168,6 +213,15 @@ export class McpServer {
         return this.acting({ op: "scroll", direction: d, amount: Math.min(Math.max(num(a.amount) ?? 5, 1), 50) });
       }
       case "open_app": return typeof a.name === "string" && a.name.trim() ? this.acting({ op: "open", app: a.name.trim() }) : this.text("open_app needs a name.", true);
+      case "press_element": return num(a.element) !== null ? this.acting({ op: "tap", id: num(a.element)! }) : this.text("press_element needs element.", true);
+      case "set_field": return num(a.element) !== null && typeof a.text === "string" ? this.acting({ op: "fill", id: num(a.element)!, text: a.text, how: a.how === "append" ? "append" : "replace" }) : this.text("set_field needs element and text.", true);
+      case "choose_menu": {
+        const path = Array.isArray(a.path) ? a.path.filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
+        return path.length >= 2 && typeof a.app === "string" ? this.acting({ op: "menu", path, app: a.app }) : this.text("choose_menu needs app and a path of two or more names.", true);
+      }
+      case "start_app": return typeof a.name === "string" && a.name.trim() ? this.acting({ op: "start", app: a.name.trim() }) : this.text("start_app needs a name.", true);
+      case "app_action": return typeof a.action === "string" ? this.acting({ op: "app", action: a.action, args: a.args && typeof a.args === "object" && !Array.isArray(a.args) ? (a.args as Record<string, unknown>) : {} }) : this.text("app_action needs action.", true);
+      case "run_shortcut": return typeof a.name === "string" && a.name.trim() ? this.acting({ op: "shortcut", name: a.name.trim(), ...(typeof a.input === "string" ? { input: a.input } : {}) }) : this.text("run_shortcut needs a name.", true);
       case "activity_summary": {
         const date = typeof a.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : dayOf(new Date());
         const r = reportFor(this.o.store, date);

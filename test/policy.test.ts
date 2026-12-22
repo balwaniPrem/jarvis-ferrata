@@ -15,7 +15,7 @@ function env(user?: unknown, managed?: unknown) {
 
 test("defaults: the fixed waits, password managers hidden, a small command list", () => {
   const p = loadPolicy(env());
-  assert.deepEqual(p.alwaysWait, ["send", "delete", "pay", "submit", "post", "approve", "password", "quit", "logout", "close", "shortcut"]);
+  assert.deepEqual(p.alwaysWait, ["send", "delete", "pay", "submit", "post", "approve", "password", "quit", "logout", "close", "shortcut", "screen", "run_shortcut", "mcp"]);
   assert.ok(p.hiddenApps.includes("1Password"));
   assert.deepEqual(p.allowedCommands.map((c) => c.name), ["date", "list-downloads"]);
 });

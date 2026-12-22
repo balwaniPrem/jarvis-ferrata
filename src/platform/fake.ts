@@ -3,7 +3,7 @@
  * asked to take and never touches a real screen, keyboard or mouse.
  */
 import { appendFileSync } from "node:fs";
-import type { Capability, ConfirmRequest, Element, Focused, Frame, Front, InputEvent, Permission, Platform, Watcher } from "./types.ts";
+import type { Background, Capability, ConfirmRequest, Element, Focused, Frame, Front, InputEvent, Permission, Platform, Watcher, WindowTarget } from "./types.ts";
 
 export type FakeAction = { op: string; args: unknown[] };
 
@@ -94,4 +94,49 @@ export class FakePlatform implements Platform {
   async notify() {}
   async permissions(): Promise<Record<Permission, boolean | null>> { return { accessibility: true, screen: true, automation: true, microphone: null }; }
   async capabilities(): Promise<Capability[]> { return [{ what: "fake", available: true, detail: "A pretend computer: nothing real is touched." }]; }
+}
+
+export type FakeWindow = { els: Element[]; menus?: string[][]; open?: boolean };
+
+/**
+ * A pretend computer where Jarvis can work in the background: each application has its own window, one is in front, and
+ * using the mouse, using the keyboard and bringing something forward are recorded apart from background steps.
+ */
+export class BackgroundFakePlatform extends FakePlatform {
+  /** Windows by application. The first look at one gives its elements their paths. */
+  wins: Record<string, FakeWindow> = {
+    TextEdit: { els: this.els },
+    Mail: { els: [
+      { id: 1, role: "AXButton", label: "Send", x: 100, y: 100, w: 80, h: 30 },
+      { id: 2, role: "AXTextField", label: "Subject", x: 100, y: 150, w: 400, h: 24 },
+      { id: 3, role: "AXTextArea", label: "Body", value: "already here", x: 100, y: 200, w: 600, h: 300 },
+      { id: 4, role: "AXButton", label: "", x: 10, y: 10, w: 20, h: 20 },
+      { id: 5, role: "AXButton", label: "Get Mail", x: 40, y: 10, w: 60, h: 20 },
+    ] },
+  };
+  scripts: { source: string; input: unknown }[] = [];
+  scriptAnswer = '{"ok":true}';
+  shortcutNames: string[] = [];
+  raised: string[] = [];
+  private note(op: string, ...args: unknown[]) { const a = { op, args }; this.actions.push(a); this.afterAction?.(a, this); }
+  readonly background: Background = {
+    target: async (app) => {
+      const name = Object.keys(this.wins).find((k) => k.toLowerCase() === app.toLowerCase());
+      if (!name) return null;
+      const w = this.wins[name]!;
+      const t: WindowTarget = { app: name, pid: 100 + Object.keys(this.wins).indexOf(name), window: w.open === false ? null : 1, frame: w.open === false ? null : { x: 20, y: 40, w: 1000, h: 800 }, inFront: this.front?.app === name };
+      return t;
+    },
+    capture: async (t, o) => ({ ...(await this.capture({ hiddenApps: [], maxWidth: o.maxWidth })), bytes: Buffer.from(`window of ${t.app}`), thumb: Buffer.from("thumb") }),
+    elements: async (t) => this.wins[t.app]!.els.map((e, i) => ({ ...e, app: t.app, path: String(i) })),
+    press: async (t, el) => { this.note("ax-press", t.app, el.label); },
+    setText: async (t, el, text, how) => { this.note("ax-set", t.app, el.label, text, how); },
+    menu: async (t, path) => { this.note("ax-menu", t.app, ...path); },
+    start: async (app) => { this.wins[app] ??= { els: [] }; this.note("start", app); },
+    raise: async (t) => { this.raised.push(t.app); this.front = { app: t.app, privateWindow: false, domain: null }; },
+    script: async (source, input) => { this.scripts.push({ source, input }); this.note("script"); return this.scriptAnswer; },
+    openAddress: async (url, app) => { this.note("address", url, app); },
+    shortcuts: async () => this.shortcutNames,
+    runShortcut: async (name, input) => { this.note("shortcut", name, input); return "ran"; },
+  };
 }

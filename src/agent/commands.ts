@@ -16,6 +16,17 @@
  *   jarvis settings                Jarvis's own: open Jarvis's settings
  *   jarvis mode drive|dry|guide    Jarvis's own: switch the mode for the next requests
  *
+ * In the background (no mouse, no keyboard, nothing comes to the front):
+ *   look "Mail"                    look at that application's window from now on, even behind other windows
+ *   start "Notes"                  open an application without bringing it to the front
+ *   tap #N                         press a button, link, checkbox or tab through accessibility
+ *   fill #N "text"                 put text in a field, replacing what is there; append #N "text" adds to the end
+ *   menu "File > New Note" in "Notes"
+ *   app mail.draft {"to":"..."}    one of the app actions in src/apps/catalog.ts, with JSON arguments
+ *   shortcut "Name" ["input"]      run one of the person's Shortcuts; always asks
+ *   mcp SERVER TOOL {...}          a tool of an MCP server the person connected
+ *   note "text"                    shown in the activity panel, never spoken
+ *
  * Coordinates are in the picture's pixels. Jarvis turns them into screen points.
  */
 export type Target = { kind: "xy"; x: number; y: number } | { kind: "element"; id: number };
@@ -32,6 +43,15 @@ export type Command =
   | { op: "say"; text: string }
   | { op: "ask"; text: string }
   | { op: "done"; text: string }
+  | { op: "look"; app: string }
+  | { op: "start"; app: string }
+  | { op: "tap"; id: number }
+  | { op: "fill"; id: number; text: string; how: "replace" | "append" | "insert" }
+  | { op: "menu"; path: string[]; app?: string }
+  | { op: "app"; action: string; args: Record<string, unknown> }
+  | { op: "shortcut"; name: string; input?: string }
+  | { op: "mcp"; server: string; tool: string; args: Record<string, unknown> }
+  | { op: "note"; text: string }
   | { op: "jarvis"; what: "activity" | "settings" | "mode"; mode?: "drive" | "dry" | "guide" };
 
 export type Parsed = { commands: Command[]; ignored: { line: string; why: string }[] };
@@ -74,8 +94,25 @@ function aimedAt(args: string[]): { rest: string[]; app: string | null } {
   return { rest: args, app: null };
 }
 
+/** The JSON object at the end of an `app` or `mcp` line; {} when there is none, null when it is not one. */
+function jsonArgs(tail: string): Record<string, unknown> | null {
+  if (!tail.trim()) return {};
+  try { const v = JSON.parse(tail); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
+}
+
 export function parseLine(raw: string): Command | { why: string } {
   const line = raw.trim().replace(/^[-*>\d.)\s]+(?=[a-z])/i, "").replace(/^`+|`+$/g, "");
+  // These carry JSON, which the word splitter below would take apart.
+  let m = /^app\s+([a-z]+\.[a-z-]+)\s*(.*)$/is.exec(line);
+  if (m) {
+    const a = jsonArgs(m[2]!);
+    return a ? { op: "app", action: m[1]!.toLowerCase(), args: a } : { why: "app needs its arguments as one JSON object on the same line" };
+  }
+  m = /^mcp\s+([\w.-]+)\s+([\w./-]+)\s*(.*)$/s.exec(line);
+  if (m) {
+    const a = jsonArgs(m[3]!);
+    return a ? { op: "mcp", server: m[1]!, tool: m[2]!, args: a } : { why: "mcp needs its arguments as one JSON object on the same line" };
+  }
   const t = tokens(line);
   if (!t || !t.length) return { why: "it could not be read" };
   const op = t[0]!.toLowerCase();
@@ -122,6 +159,35 @@ export function parseLine(raw: string): Command | { why: string } {
       if (!tg) return { why: "point needs X Y or #N, then the explanation" };
       return { op: "point", target: tg.target, text: tg.rest.join(" ").trim() };
     }
+    case "look":
+      if (!args.length) return { why: "look needs an application name" };
+      return { op: "look", app: text() };
+    case "start":
+      if (!args.length) return { why: "start needs an application name" };
+      return { op: "start", app: text() };
+    case "tap": {
+      const tg = target(args);
+      if (tg?.target.kind !== "element") return { why: "tap needs #N, an element from the list" };
+      return { op: "tap", id: tg.target.id };
+    }
+    case "fill":
+    case "append": {
+      const tg = target(args);
+      if (tg?.target.kind !== "element" || !tg.rest.length) return { why: `${op} needs #N and the text` };
+      return { op: "fill", id: tg.target.id, text: tg.rest.join(" "), how: op === "append" ? "append" : "replace" };
+    }
+    case "menu": {
+      const { rest, app } = aimedAt(args);
+      const path = rest.join(" ").split(/\s*(?:>|\u203a|\u2192)\s*/).map((x) => x.trim()).filter(Boolean);
+      if (path.length < 2) return { why: 'menu needs the menu and the item, like "File > New"' };
+      return { op: "menu", path, ...(app ? { app } : {}) };
+    }
+    case "shortcut":
+      if (!args[0]?.trim()) return { why: "shortcut needs the Shortcut's name in quotes" };
+      return { op: "shortcut", name: args[0]!.trim(), ...(args.length > 1 ? { input: args.slice(1).join(" ") } : {}) };
+    case "note": return { op: "note", text: text() };
+    case "app": return { why: 'app needs an action and JSON arguments, like app mail.recent {"count":5}' };
+    case "mcp": return { why: "mcp needs a server, a tool and JSON arguments" };
     case "say": return { op: "say", text: text() };
     case "ask": return { op: "ask", text: text() || "I need your input to continue." };
     case "done": return { op: "done", text: text() };
@@ -163,6 +229,17 @@ export function describe(c: Command, opts: { showText?: boolean } = {}): string 
     case "run": return `run ${c.name}${c.args.length ? ` ${c.args.join(" ")}` : ""}`;
     case "wait": return `wait ${c.seconds}s`;
     case "point": return `point at ${tg(c.target)}: ${c.text}`;
+    case "look": return `look at ${c.app}`;
+    case "start": return `start ${c.app} in the background`;
+    case "tap": return `tap #${c.id}`;
+    case "fill": return `${c.how === "replace" ? "fill" : c.how} #${c.id} with ${c.text.length} characters`;
+    case "menu": return `choose ${c.path.join(" > ")}${c.app ? ` in ${c.app}` : ""}`;
+    // Arguments can hold a message or an address: the log gets the action's name only.
+    case "app": return `app ${c.action}`;
+    case "shortcut": return `run the shortcut ${c.name}`;
+    case "mcp": return `mcp ${c.server} ${c.tool}`;
+    // A note says what Jarvis sees: it is for the panel, never for the log.
+    case "note": return "note";
     case "say": return `say: ${c.text}`;
     case "ask": return `ask: ${c.text}`;
     case "done": return `done: ${c.text}`;
@@ -170,4 +247,6 @@ export function describe(c: Command, opts: { showText?: boolean } = {}): string 
   }
 }
 
-export const ACTING = new Set<Command["op"]>(["click", "type", "press", "scroll", "open", "run"]);
+export const ACTING = new Set<Command["op"]>(["click", "type", "press", "scroll", "open", "run", "start", "tap", "fill", "menu", "app", "shortcut", "mcp"]);
+/** The ones that use the person's own mouse or keyboard. Where Jarvis can work in the background, each of these asks first. */
+export const NEEDS_SCREEN = new Set<Command["op"]>(["click", "type", "press", "scroll"]);

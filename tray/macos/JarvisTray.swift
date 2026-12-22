@@ -19,6 +19,7 @@ final class LocalSpeech {
     private var task: SFSpeechRecognitionTask?
     private(set) var latest = ""
     private(set) var running = false
+    private var finishing: ((String) -> Void)?
     var onPartial: ((String) -> Void)?
 
     /// Calls back with nil when listening started, or with the reason in plain words.
@@ -44,6 +45,7 @@ final class LocalSpeech {
                 let req = SFSpeechAudioBufferRecognitionRequest()
                 req.requiresOnDeviceRecognition = true
                 req.shouldReportPartialResults = true
+                req.contextualStrings = ["Jarvis"]
                 self.request = req
                 self.latest = ""
                 // Hold to talk: Jarvis is not speaking while the key is held, so no echo cancellation is needed here.
@@ -53,8 +55,13 @@ final class LocalSpeech {
                 self.running = true
                 self.task = rec.recognitionTask(with: req) { [weak self] res, _ in
                     guard let self = self, let res = res else { return }
-                    let text = res.bestTranscription.formattedString
-                    DispatchQueue.main.async { self.latest = text; self.onPartial?(text) }
+                    let text = res.bestTranscription.formattedString, last = res.isFinal
+                    DispatchQueue.main.async {
+                        if !text.isEmpty { self.latest = text }
+                        // The last words are in: the request goes at once.
+                        if last, let f = self.finishing { self.finishing = nil; f(self.latest); return }
+                        if self.running { self.onPartial?(text) }
+                    }
                 }
                 done(nil)
             }
@@ -66,10 +73,13 @@ final class LocalSpeech {
         guard running else { final(""); return }
         running = false
         mic.stop()
+        finishing = final
         request?.endAudio()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-            self?.task?.finish()
-            final(self?.latest ?? "")
+            guard let self = self, let f = self.finishing else { return }
+            self.finishing = nil
+            self.task?.finish()
+            f(self.latest)
         }
     }
 }
@@ -179,7 +189,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var speechStopRequested = false
     let voice = VoiceSession()
     let rtAudio = RealtimeAudio()
-    var indicator: Indicator?
+    var island: Island?
+    /// The person dragged the panel: it stays where they put it.
+    var panelMoved = false
+    var screenLocked = false
+    /// Why the wake word could not start; it is not tried again until something changes.
+    var wakeProblem: String?
+    var wakeStarting = false
+    var voicesSeen: (at: Date, all: [AVSpeechSynthesisVoice])?
     var hotkeyDownAt: EventTime?
     var holdTimer: Timer?
     /// The hotkey is being held for push to talk (listening began after the hold delay).
@@ -244,6 +261,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             exit(0)
         }
+        // For documentation and checks: `Jarvis --render-island <folder>` draws every state of the island and exits.
+        if let i = CommandLine.arguments.firstIndex(of: "--render-island"), i + 1 < CommandLine.arguments.count {
+            Island.render(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+            exit(0)
+        }
         // For the build: `Jarvis --render-app-icon <name>.iconset` writes the app icon at every size iconutil needs.
         if let i = CommandLine.arguments.firstIndex(of: "--render-app-icon"), i + 1 < CommandLine.arguments.count {
             let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1])
@@ -306,14 +328,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         agent.send(["c": "hello"])
         if let note = tookOver { agent.send(["c": "notice", "text": note]) }
         appLog("launch version=\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?") checks=\(checksMode)")
-        indicator = Indicator(onClick: { [weak self] in appLog("indicator clicked"); self?.agent.send(["c": "panel"]) })
+        island = Island(onOpen: { [weak self] in appLog("island clicked"); self?.agent.send(["c": "panel", "focus": false]) },
+                        onAnswer: { [weak self] id, ok in appLog("island answered"); self?.agent.send(["c": "confirm", "id": id, "ok": ok]) })
+        island?.level = { [weak self] in guard let self = self else { return 0 }; return self.speech.running ? self.speech.mic.level : self.voice.mic.level }
         wireVoice()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             if let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, a.processIdentifier != getpid() { self?.lastOtherApp = a }
         }
         lastOtherApp = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 }
-        // The menu bar can change (apps come and go): keep the top indicator right.
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.updateIndicator() }
+        // The screens can change (a display connected, the notch's screen gone): keep the island in its place.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.island?.place(); self?.placePanel() }
+        // A locked or sleeping Mac listens to nobody.
+        let far = DistributedNotificationCenter.default()
+        far.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in self?.screenLocked = true; self?.syncWake() }
+        far.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in self?.screenLocked = false; self?.wakeProblem = nil; self?.syncWake() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.voice.stopWake(); self?.wakeProblem = nil; self?.syncWake() }
         // Once the menu bar has placed the icon: always show a window on launch.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.sendOpen(reason: "launch") }
     }
@@ -379,7 +408,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "status":
             status = m
             applyDock((m["dock"] as? Bool) ?? false)
-            updateIndicator()
+            updateIsland()
+            syncWake()
             let state = listening ? "listening" : ((m["state"] as? String) ?? "idle")
             setIcon(state)
             item.button?.toolTip = "Jarvis: " + (((m["lines"] as? [String]) ?? []).first ?? state)
@@ -402,13 +432,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "yield":
             // A task is starting: give the keyboard and the front back to the app the person was using.
             // The panel may hold the keyboard without Jarvis being active: hand both back.
+            // Only then: when neither holds it, nothing of the person's is touched.
+            jarvisPanel?.giveKeyboardBack()
+            guard NSApp.isActive else { return }
             let front = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 } ?? lastOtherApp
             if let a = front, !a.isTerminated {
                 if NSApp.isActive { NSApp.deactivate() }
                 a.activate(options: [.activateAllWindows])
                 appLog("task start: \(a.localizedName ?? "the person's app") has the keyboard; panel key=\(jarvisPanel?.panel.isKeyWindow ?? false)")
             }
-        case "panel-close": jarvisPanel?.close(); jarvisPanel = nil
+        case "panel-close": tuck()
+        case "listen": voice.setAsked((m["asked"] as? Bool) ?? false)
+        case "speak-audio":
+            voice.speakAudio(text: m["text"] as? String, pcm: (m["data"] as? String).flatMap { Data(base64Encoded: $0) }, last: (m["last"] as? Bool) ?? false)
         case "speak": if let t = m["text"] as? String { voice.speak(t) }
         case "stop-speaking": voice.stopSpeaking(reason: "stop")
         case "rt-ready":
@@ -436,7 +472,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         add(menu, "Ask Jarvis…", #selector(askJarvis), key: "j")
         let voice = (status["voice"] as? Bool) ?? false
-        let talk = NSMenuItem(title: voice ? "Hold Control-Option-Space to talk" : "Voice is off (turn it on in Settings)", action: nil, keyEquivalent: "")
+        let ear = (status["wake"] as? Bool) ?? false
+        let talk = NSMenuItem(title: voice ? (ear && wakeProblem == nil ? "Say \"Jarvis\", or hold Control-Option-Space" : "Hold Control-Option-Space to talk") : "Voice is off (turn it on in Settings)", action: nil, keyEquivalent: "")
         talk.isEnabled = false
         menu.addItem(talk)
         let modeItem = NSMenuItem(title: "Mode", action: nil, keyEquivalent: "")
@@ -454,21 +491,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(menu, "Stop", #selector(stopTask), enabled: (status["working"] as? Bool) ?? false)
         add(menu, "Open dashboard", #selector(openDashboard), key: "d")
         add(menu, "Settings…", #selector(openSetup), key: ",")
-        let voiceMenu = NSMenu(title: "Mac voice")
+        let wakeItem = add(menu, "Listen for \"Jarvis\"", #selector(toggleWake))
+        wakeItem.state = ((status["wakeSetting"] as? Bool) ?? true) ? .on : .off
+        let voiceMenu = NSMenu(title: "Jarvis's voice")
         let chosen = UserDefaults.standard.string(forKey: "JarvisVoice")
-        let automatic = add(voiceMenu, "Automatic · best installed", #selector(selectVoice(_:)))
-        automatic.state = chosen == nil ? .on : .off
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en-") }
-        for v in voices.sorted(by: { $0.name < $1.name }) {
-            let quality = v.quality == .premium ? " · Premium" : v.quality == .enhanced ? " · Enhanced" : ""
-            let row = add(voiceMenu, v.name + " · " + v.language + quality, #selector(selectVoice(_:)))
-            row.representedObject = v.identifier
-            row.state = chosen == v.identifier ? .on : .off
+        let provider = (status["voiceOut"] as? String) ?? ""
+        let macVoice = provider.isEmpty
+        if voicesSeen == nil || Date().timeIntervalSince(voicesSeen!.at) > 60 { voicesSeen = (Date(), AVSpeechSynthesisVoice.speechVoices()) }
+        let voices = voicesSeen!.all
+        let best = VoicePick.best(voices.map { VoiceInfo(id: $0.identifier, name: $0.name, language: $0.language, quality: $0.quality.rawValue) })
+        let automatic = add(voiceMenu, "Automatic: best British English\(best.map { " (\($0.name))" } ?? "")", #selector(selectVoice(_:)))
+        automatic.state = chosen == nil && macVoice ? .on : .off
+        func rows(_ list: [AVSpeechSynthesisVoice], _ into: NSMenu) {
+            for v in list.sorted(by: { ($0.language, $0.name) < ($1.language, $1.name) }) {
+                let quality = v.quality == .premium ? " · Premium" : v.quality == .enhanced ? " · Enhanced" : ""
+                let row = add(into, v.name + " · " + v.language + quality, #selector(selectVoice(_:)))
+                row.representedObject = v.identifier
+                row.state = chosen == v.identifier && macVoice ? .on : .off
+            }
         }
-        let voiceChoice = NSMenuItem(title: "Mac voice", action: nil, keyEquivalent: "")
+        rows(voices.filter { $0.language == "en-GB" }, voiceMenu)
+        let more = NSMenuItem(title: "Other voices on this Mac", action: nil, keyEquivalent: ""), moreMenu = NSMenu()
+        rows(voices.filter { $0.language != "en-GB" }, moreMenu)
+        more.submenu = moreMenu
+        voiceMenu.addItem(more)
+        add(voiceMenu, "Get a better British voice…", #selector(getVoices))
+        voiceMenu.addItem(.separator())
+        // A provider's voice: the words of each reply go to that provider to be spoken.
+        for v in (status["voiceOptions"] as? [[String: String]]) ?? [] {
+            let row = add(voiceMenu, v["label"] ?? "", #selector(selectProviderVoice(_:)))
+            row.representedObject = v["id"]
+            row.state = provider == v["id"] ? .on : .off
+        }
+        let voiceChoice = NSMenuItem(title: "Jarvis's voice", action: nil, keyEquivalent: "")
         voiceChoice.submenu = voiceMenu
         menu.addItem(voiceChoice)
-        let ind = add(menu, "Show the top indicator", #selector(toggleIndicator))
+        let ind = add(menu, "Show the island at the top", #selector(toggleIndicator))
         ind.state = ((status["indicator"] as? String) ?? "auto") == "off" ? .off : .on
         let dockItem = add(menu, "Show Jarvis in the Dock", #selector(toggleDock))
         dockItem.state = ((status["showInDock"] as? Bool) ?? false) ? .on : .off
@@ -479,8 +537,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
     }
     @objc func selectVoice(_ item: NSMenuItem) {
-        UserDefaults.standard.set(item.representedObject as? String, forKey: "JarvisVoice")
+        if let id = item.representedObject as? String { UserDefaults.standard.set(id, forKey: "JarvisVoice") } else { UserDefaults.standard.removeObject(forKey: "JarvisVoice") }
+        agent.send(["c": "voice-out", "id": ""])
     }
+    @objc func selectProviderVoice(_ item: NSMenuItem) { if let id = item.representedObject as? String { agent.send(["c": "voice-out", "id": id]) } }
+    /// macOS downloads its Enhanced and Premium voices from its own settings: no app can do it for the person.
+    @objc func getVoices() {
+        voicesSeen = nil
+        if let u = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent") { NSWorkspace.shared.open(u) }
+    }
+    @objc func toggleWake() { wakeProblem = nil; agent.send(["c": "wake", "on": !((status["wakeSetting"] as? Bool) ?? true)]) }
     @discardableResult func add(_ menu: NSMenu, _ title: String, _ action: Selector, enabled: Bool = true, key: String = "") -> NSMenuItem {
         let i = NSMenuItem(title: title, action: enabled ? action : nil, keyEquivalent: key)
         i.target = self; i.isEnabled = enabled
@@ -499,27 +565,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Static campaign labels only. No user, device or activity data.
     @objc func business() { if let u = URL(string: (status["businessUrl"] as? String) ?? "https://ferratalabs.ai/contact/?utm_source=jarvis&utm_medium=product&utm_campaign=parallax") { NSWorkspace.shared.open(u) } }
 
-    /// The Jarvis panel, near the top of the screen: what it heard, its plan, questions, the result, a box to type.
+    /// The activity panel, dropped from the island: the request, what Jarvis sees and does as it happens, its questions, the
+    /// result, and a box to type. It comes up over the person's work and leaves the keyboard where it is.
     func showPanel(_ url: String, focus: Bool) {
         // One window at a time.
         if let w = setupWindow?.window, w.isVisible { w.close(); setupWindow = nil; appLog("setup closed for the panel") }
-        if let p = jarvisPanel, p.panel.isVisible {
-            // Already open: the page updates itself from data. Only a changed address loads again.
+        if let p = jarvisPanel {
+            // Made already, open or tucked away: the page updates itself from data. Only a changed address loads again.
             if let u = URL(string: url), p.address != u { p.reload(u); appLog("panel address changed; loading the current one") }
-            if focus { p.show() } else { p.panel.orderFrontRegardless() }
+            if !p.panel.isVisible {
+                placePanel(); appLog("panel shown")
+                p.web.evaluateJavaScript("typeof poll==='function'&&poll()", completionHandler: nil)
+            }
+            if !p.panel.isVisible || !focus { p.panel.orderFrontRegardless() }
+            if focus { p.readyToType() }
             return
         }
-        let w: CGFloat = min(640, (NSScreen.main?.visibleFrame.width ?? 680) - 40), h: CGFloat = 224
-        let p = WebPanel(html: url, width: w, height: h, title: "Jarvis", floating: true)
+        let w: CGFloat = 460, h: CGFloat = 224
+        let p = WebPanel(html: url, width: w, height: h, title: "Jarvis", floating: true, quiet: true)
         p.name = "panel"
         p.mustHaveId = "modeChip"
-        if let screen = NSScreen.main?.visibleFrame {
-            p.panel.setFrameTopLeftPoint(NSPoint(x: screen.midX - w / 2, y: screen.maxY - 44))
-        }
+        p.strip.onMoved = { [weak self] in self?.panelMoved = true }
         p.onMessage = { [weak self] msg in
-            if msg == "close" { self?.jarvisPanel?.close(); self?.jarvisPanel = nil }
+            // Tucked away when the work is done; Close is the person's own, and ends a talk session too.
+            if msg == "tuck" { self?.tuckWhenFree() }
+            if msg == "close" { if self?.wantsTalk == true { self?.stopSession(source: "panel closed") }; self?.tuck() }
+            // A click into one of its boxes, and out of it again.
+            if msg == "keyboard" { self?.jarvisPanel?.takeKeyboard() }
+            if msg == "keyboard-off" { self?.jarvisPanel?.giveKeyboardBack() }
             if msg.hasPrefix("height:"), let height = Double(msg.dropFirst(7)), height.isFinite,
-               let window = self?.jarvisPanel?.panel, let screen = window.screen {
+               let window = self?.jarvisPanel?.panel, let screen = window.screen ?? NSScreen.main {
                 var frame = window.frame
                 let target = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: w, height: min(max(height, 150), screen.visibleFrame.height - 100))).height
                 if abs(target - frame.height) > 1 {
@@ -535,7 +610,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.jarvisPanel = nil
         }
         jarvisPanel = p
-        if focus { p.show() } else { p.panel.orderFrontRegardless() }
+        placePanel()
+        p.panel.orderFrontRegardless()
+        if focus { p.readyToType() }
         appLog("panel shown")
         // Never blank: if the page has not drawn in two seconds, say what is happening in plain text.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak p] in
@@ -545,16 +622,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // ---- the top indicator
-    func updateIndicator() {
-        guard let ind = indicator else { return }
-        let setting = (status["indicator"] as? String) ?? "auto"
-        let (visible, _) = iconVisibility()
-        let show = setting == "on" || (setting == "auto" && !visible)
-        ind.show(show)
-        let st = voice.speaking ? "speaking" : (voice.on || rtAudio.running || listening) ? "listening" : ((status["state"] as? String) ?? "watching")
-        ind.setState(st)
+    /// Out of the way, still loaded: the next task shows it at once. Where the person dragged it is forgotten.
+    func tuck() {
+        guard let p = jarvisPanel, p.panel.isVisible else { return }
+        p.giveKeyboardBack()
+        p.panel.orderOut(nil)
+        panelMoved = false
+        appLog("panel tucked away")
     }
+
+    /// After a task: not while the person's pointer is on it, or while something new is going on.
+    func tuckWhenFree() {
+        guard let p = jarvisPanel?.panel, p.isVisible else { return }
+        let kind = island?.view.state.kind ?? "idle"
+        guard ["idle", "done", "speaking"].contains(kind), !p.isKeyWindow else { return }
+        if kind == "speaking" || p.frame.contains(NSEvent.mouseLocation) { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.tuckWhenFree() }; return }
+        tuck()
+    }
+
+    /// Just under the island, unless the person dragged it somewhere.
+    func placePanel() {
+        guard let p = jarvisPanel?.panel, !panelMoved, let screen = Island.screen() else { return }
+        let top = min(screen.visibleFrame.maxY - 6, (island?.window.isVisible ?? false) ? (island?.frame.minY ?? screen.frame.maxY) - 8 : screen.frame.maxY)
+        let mid = island?.frame.midX ?? screen.frame.midX
+        p.setFrameTopLeftPoint(NSPoint(x: mid - p.frame.width / 2, y: top))
+    }
+
+    // ---- the island
+    func updateIsland() {
+        guard let i = island else { return }
+        var s = IslandState((status["island"] as? [String: Any]) ?? [:])
+        if s.kind == "idle" && (voice.on || rtAudio.running || listening) { s.kind = "listening" }
+        i.set(s)
+        i.show(((status["indicator"] as? String) ?? "auto") != "off")
+        placePanel()
+    }
+
+    // ---- "Jarvis": listening for its name whenever nothing else is using the microphone
+    func syncWake() {
+        let want = ((status["wake"] as? Bool) ?? false) && !screenLocked && !(voice.speaking && !voice.waking) && !wantsTalk && !listening && !voice.on && !rtAudio.running && wakeProblem == nil
+        if !want { if voice.waking && !voice.on { voice.stopWake(); sayWake() }; return }
+        guard !voice.waking, !wakeStarting else { return }
+        wakeStarting = true
+        voice.startWake { [weak self] problem in
+            guard let self = self else { return }
+            self.wakeStarting = false
+            if let p = problem { self.wakeProblem = p; appLog("wake word could not start") }
+            self.sayWake()
+        }
+    }
+    func sayWake() { agent.send(["c": "wake-state", "on": voice.waking, "problem": wakeProblem ?? ""]) }
 
     // ---- voice: hold to talk, tap for a session, the Talk button
     func wireVoice() {
@@ -562,14 +679,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         voice.onHint = { [weak self] t in self?.agent.send(["c": "voice-hint", "text": t]) }
         speech.onHint = { [weak self] t in self?.agent.send(["c": "voice-hint", "text": t]) }
         voice.onPartial = { [weak self] t in
-            self?.agent.send(["c": "partial", "text": t])
+            self?.agent.send(["c": "partial", "text": t, "wake": self?.voice.waking ?? false])
         }
         voice.onUtterance = { [weak self] t in
             appLog("heard utterance chars=\(t.count)")
-            self?.agent.send(["c": "ask", "text": t, "heard": true])
+            self?.agent.send(["c": "ask", "text": t, "heard": true, "wake": self?.voice.waking ?? false])
         }
+        voice.onCalled = { [weak self] in self?.agent.send(["c": "called"]) }
         voice.onBargeIn = { [weak self] in self?.agent.send(["c": "barge-in"]) }
-        voice.onSpeaking = { [weak self] on in self?.agent.send(["c": "speaking", "on": on]); self?.updateIndicator() }
+        voice.onSpeaking = { [weak self] on in self?.agent.send(["c": "speaking", "on": on]); if !on { self?.syncWake() } }
     }
 
     /// Ask for the Microphone and Speech Recognition the first time, with macOS's own prompts.
@@ -604,10 +722,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func startSession(mic: Bool, source: String) {
         let engine = (status["voiceEngine"] as? String) ?? "mac"
         appLog("session start requested source=\(source) engine=\(engine) mic=\(mic)")
-        if source != "setup" { agent.send(["c": "panel"]) }
+        if source != "setup" { agent.send(["c": "panel", "focus": false]) }
         if engine == "none" { agent.send(["c": "voice-error", "message": "Voice is off. Turn it on in Settings, or type below."]); return }
         if wantsTalk { return }
         wantsTalk = true
+        // One microphone, one listener: the talk session takes over from waiting for the name.
+        voice.stopWake()
         voiceGeneration += 1
         let generation = voiceGeneration
         if engine == "openai" || engine == "gemini" {
@@ -626,7 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let err = err { self.wantsTalk = false; appLog("listening error"); self.agent.send(["c": "voice-error", "message": err]); return }
                 appLog("listening start (session, \(mic ? "microphone" : "recordings only"))")
                 self.agent.send(["c": "session", "on": true, "engine": "mac"])
-                self.updateIndicator()
+                self.updateIsland()
             }
         }
     }
@@ -638,7 +758,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if rtAudio.running { rtAudio.stop(); agent.send(["c": "rt-stop"]) }
         agent.send(["c": "session", "on": false])
         appLog("listening stop (session) source=\(source)")
-        updateIndicator()
+        updateIsland()
+        syncWake()
     }
 
     // ---- checks only: evaluate a page, report the windows
@@ -656,11 +777,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func reportState(_ m: [String: Any]) {
         let (visible, why) = iconVisibility()
-        let f = indicator?.frame ?? .zero
+        let f = island?.frame ?? .zero
         let screenH = NSScreen.screens.first?.frame.height ?? 0
         agent.send(["c": "state-result", "id": m["id"] ?? "",
                     "iconVisible": visible, "iconWhy": why,
-                    "indicatorShown": indicator?.window.isVisible ?? false,
+                    "indicatorShown": island?.window.isVisible ?? false,
                     // In screen-capture coordinates (top-left origin), points.
                     "indicator": ["x": f.midX, "y": screenH - f.midY, "w": f.width, "h": f.height],
                     // The panel's page area, top-left origin, points (checks click into it as a person would).
@@ -672,7 +793,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     "panelVisible": jarvisPanel?.panel.isVisible ?? false, "panelKey": jarvisPanel?.panel.isKeyWindow ?? false,
                     "panelOnScreen": jarvisPanel?.panel.isOnActiveSpace ?? false, "panelLoaded": jarvisPanel?.loaded ?? false,
                     "setupVisible": setupWindow?.window.isVisible ?? false,
-                    "session": voice.on, "speaking": voice.speaking, "listening": listening,
+                    "session": voice.on, "wake": voice.waking, "island": island?.view.state.kind ?? "", "speaking": voice.speaking, "listening": listening,
                     // Every visible titled Jarvis window (the indicator and the menu bar icon are not windows a person reads).
                     "windows": NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.map { $0.title }])
     }
@@ -690,8 +811,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
     }
 
-    /// "Ask Jarvis" opens the panel with its box ready to type.
-    @objc func askJarvis() { agent.send(["c": "panel"]) }
+    /// "Ask Jarvis" opens the panel with its box ready to type: the one time it takes the keyboard by itself.
+    @objc func askJarvis() { agent.send(["c": "panel", "focus": true]) }
 
     func askQuestion(_ m: [String: Any]) {
         NSApp.activate(ignoringOtherApps: true)
@@ -772,8 +893,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !listening else { return }
         let engine = (status["speech"] as? String) ?? "none"
         // No voice: the panel opens with its box ready to type.
-        if engine == "none" { agent.send(["c": "panel"]); return }
+        if engine == "none" { agent.send(["c": "panel", "focus": true]); return }
         listening = true
+        voice.stopWake()
         setIcon("listening")
         agent.send(["c": "listening", "on": true])
         if engine == "macos" {
@@ -814,6 +936,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func stopListening() {
         guard listening else { return }
+        defer { DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.syncWake() } }
         if let r = recorder {
             r.stop(); listening = false; recorder = nil
             agent.send(["c": "voice", "path": r.url.path])

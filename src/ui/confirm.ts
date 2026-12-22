@@ -5,7 +5,7 @@
  */
 import { baseCss, esc, fontFaces, mark } from "./theme.ts";
 
-export function confirmPage(req: { title: string; body: string; action: string; reason: string; allowLabel?: string }, opts: { inlineFonts?: boolean } = {}): string {
+export function confirmPage(req: { title: string; body: string; action: string; reason: string; allowLabel?: string; details?: string }, opts: { inlineFonts?: boolean } = {}): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Jarvis needs your answer</title>
 <style>${fontFaces(opts.inlineFonts ?? true)}${baseCss()}
@@ -19,7 +19,8 @@ body{background:var(--surface);padding:22px 24px;display:flex;flex-direction:col
 </style></head><body>
 <div class="top">${mark(20)}<span class="label">Jarvis is waiting for you</span><span class="chip warn" style="margin-left:auto">Needs your yes</span></div>
 <h2 style="font-size:22px">${esc(req.title)}</h2>
-<div class="what">${esc(req.action)}</div>
+<div class="what">${esc(req.action)}</div>${req.details ? `
+<div class="what" style="white-space:pre-wrap;max-height:150px;overflow:auto">${esc(req.details)}</div>` : ""}
 <p class="why">${esc(req.body)} ${esc(req.reason)}</p>
 <div class="row">
   <button class="btn secondary" id="deny" autofocus onclick="answer('deny')">Not now</button>

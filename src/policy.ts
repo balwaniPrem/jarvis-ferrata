@@ -15,13 +15,15 @@ import { join } from "node:path";
 import { dataDir, managedPolicyPath } from "./paths.ts";
 
 /** Kinds of action that can be told to always wait for the person. Those in ALWAYS_WAIT wait whatever a file says. */
-export const WAIT_KINDS = ["send", "delete", "pay", "submit", "post", "approve", "password", "quit", "logout", "close", "shortcut", "run", "open_app", "type", "key", "click", "scroll", "any"] as const;
+export const WAIT_KINDS = ["send", "delete", "pay", "submit", "post", "approve", "password", "quit", "logout", "close", "shortcut", "run", "open_app", "type", "key", "click", "scroll", "app", "screen", "run_shortcut", "mcp", "any"] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 /**
  * Always ask: send, delete, pay, submit, post, approve, typing a password; and quitting an app or forcing one to quit,
- * logging out or locking, closing a window with unsaved changes, and uncommon Command-Shift shortcuts.
+ * logging out or locking, closing a window with unsaved changes, and uncommon Command-Shift shortcuts. Also: using the
+ * person's own mouse and keyboard while they work (screen), running one of their Shortcuts (run_shortcut: Jarvis cannot
+ * see what is inside it) and a tool of a connected MCP server they have not marked as allowed (mcp).
  */
-export const ALWAYS_WAIT: readonly WaitKind[] = ["send", "delete", "pay", "submit", "post", "approve", "password", "quit", "logout", "close", "shortcut"];
+export const ALWAYS_WAIT: readonly WaitKind[] = ["send", "delete", "pay", "submit", "post", "approve", "password", "quit", "logout", "close", "shortcut", "screen", "run_shortcut", "mcp"];
 
 export type AllowedCommand = {
   /** What the model calls it: `run <name> [args]`. */

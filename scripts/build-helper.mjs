@@ -41,6 +41,7 @@ function swiftc(name, sources, extra = []) {
   return final;
 }
 
-swiftc("jarvis-helper", [shared, join(ROOT, "native", "macos", "Helper", "main.swift")]);
+const helperDir = join(ROOT, "native", "macos", "Helper");
+swiftc("jarvis-helper", [shared, ...readdirSync(helperDir).filter((f) => f.endsWith(".swift")).map((f) => join(helperDir, f))]);
 const trayDir = join(ROOT, "tray", "macos");
 swiftc("Jarvis", [shared, ...readdirSync(trayDir).filter((f) => f.endsWith(".swift")).map((f) => join(trayDir, f))], ["-parse-as-library"]);

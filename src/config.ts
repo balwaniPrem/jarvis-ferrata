@@ -13,6 +13,16 @@ export type Config = {
   models: Record<Exclude<ProviderId, "demo">, ProviderSettings>;
   /** "macos": this Mac's own on-device speech recognition, done by the menu bar app; nothing leaves the Mac. */
   speech: { provider: "macos" | "openai" | "gemini" | "compatible" | "demo" | "none"; model: string; baseUrl?: string };
+  /** Listen for "Jarvis", on the device only. On unless turned off. */
+  wakeWord?: boolean;
+  /** The person has been told that Jarvis listens for its name. */
+  wakeNoticeShown?: boolean;
+  /** The voice replies are spoken with: empty for the Mac's own, "openai:<voice>", or "custom". */
+  voiceOut?: string;
+  /** A server of the person's own that speaks OpenAI's /audio/speech. */
+  customVoice?: { baseUrl: string; model: string; voice: string };
+  /** The activity panel stays up after a task. */
+  panelPinned?: boolean;
   /** Push to talk, held down. */
   hotkey: string;
   dashboardPort: number;
@@ -32,7 +42,7 @@ export type Config = {
   showInDock?: boolean;
   /** How many times setup restarted Jarvis to apply a permission (shows the fix when it is still off). */
   permRestarts?: number;
-  /** The small viewfinder near the top of the screen: "auto" shows it when the menu bar hides Jarvis's icon. */
+  /** The island at the top of the screen. Shown unless "off". */
   indicator?: "auto" | "on" | "off";
 };
 

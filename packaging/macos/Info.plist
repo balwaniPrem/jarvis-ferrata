@@ -13,8 +13,8 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHumanReadableCopyright</key><string>Copyright 2026 Ferrata Labs, Inc. Apache License 2.0.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Jarvis listens only while you hold Control-Option-Space.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Jarvis listens for its name, on this Mac only, and for what you say after it or while you hold Control-Option-Space. Nothing is kept or sent before you say its name. You can turn this off in the Jarvis menu.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Jarvis turns what you say into text with this Mac's own speech recognition, on the device. Nothing leaves the Mac.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Jarvis reads which site is open in your browser (the domain only) for your activity record, and whether the window is private.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Jarvis works in your apps for you, such as saving a draft in Mail or adding a Calendar event, without taking your mouse. It asks you before anything is sent or deleted. In a browser it also reads which site is open (the domain only) for your activity record, and whether a window is private.</string>
 </dict>
 </plist>
