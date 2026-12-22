@@ -20,6 +20,7 @@ Copy-Item "$root\tray\windows\tray.ps1" "$stage\tray.ps1" -Force
 Copy-Item "$root\assets\fonts" "$stage\resources\fonts" -Recurse -Force
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt" -Force
 wix build "$PSScriptRoot\jarvis.wxs" -d Version=$Version -d Stage=$stage -o "$root\dist\Jarvis-$Version-x64.msi"
+if ($LASTEXITCODE -ne 0) { throw "wix build failed ($LASTEXITCODE)" }
 $hash = (Get-FileHash "$root\dist\Jarvis-$Version-x64.msi" -Algorithm SHA256).Hash.ToLower()
 "$hash  Jarvis-$Version-x64.msi" | Add-Content "$root\dist\SHA256SUMS.txt"
 Write-Output "Built dist\Jarvis-$Version-x64.msi (unsigned). SHA-256 $hash"
