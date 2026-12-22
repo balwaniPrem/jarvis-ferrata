@@ -32,10 +32,14 @@ computer.
 - **Use it over MCP.** Jarvis is also an MCP server, so another agent can see and act on your screen through the same
   gate.
 - **Zero runtime dependencies.** Node, plus a small native helper per operating system.
+- **On Android too (preview).** Jarvis for Android opens apps and does the steps on your phone, hands free: you talk,
+  it acts through Android's Accessibility service, says what it is doing and asks aloud, behind the same gate. See
+  [Android (preview)](#android-preview).
 
 macOS is built and tested. Windows and Linux are written against the same interface and are a **preview**: their
 installers pass install and start-up checks on clean Windows and Ubuntu machines, but Jarvis has not yet been tested
-driving a real Windows or Linux desktop.
+driving a real Windows or Linux desktop. Android is a separate **preview** app, tested on an emulator in CI and not yet
+on a physical phone.
 
 ## Choose your model
 
@@ -53,6 +57,10 @@ with a provider Jarvis shows you exactly what is sent there (`jarvis disclose <p
 | **OpenRouter** | `openrouter` | An OpenRouter key; reaches many hosted open and closed models | OpenRouter and the model's host |
 | **A local or self-hosted model** | `compatible` | Any OpenAI-compatible server: Ollama, LM Studio, vLLM, llama.cpp and others | Nowhere: it stays on your computer or your own server |
 | **Demo** | `demo` | Nothing | Nowhere: scripted examples, no network |
+
+On Android, the same providers work, with an API key or the address of an OpenAI-compatible server (for example
+Ollama or LM Studio on your computer, reached over your Wi-Fi), plus the Demo. There is no ChatGPT sign-in and no MCP
+on Android: the Codex CLI and the MCP server run only on a computer. See [Android (preview)](#android-preview).
 
 Model ids are free text: use any model your provider offers, for example
 `jarvis model use anthropic:claude-opus-5-5`, `jarvis model use openai:<model>` or `jarvis model use gemini:<model>`.
@@ -201,6 +209,92 @@ SHA256SUMS.txt --ignore-missing` on Linux, or `Get-FileHash Jarvis-0.2.7-x64.msi
 - `.github/workflows/release.yml` builds both, checks each installs and starts, and attaches them to a release.
 
 `jarvis doctor` says what works on your computer and what does not, in plain words.
+
+## Android (preview)
+
+Jarvis for Android is the phone version of Jarvis: the same command language, the same gate rules, the same providers
+and the same voice rules. You say what you need (or type it); Jarvis opens the app, finds the right place on the screen
+and does the steps, saying what it is doing as it goes. The model is in the loop at every step: each time, Jarvis sends
+it your request, a picture of the screen, the list of buttons, fields and text on it (from accessibility, with where each
+one is and whether it can be tapped, typed into or scrolled), the app in front and what happened so far. The model
+answers with the next step; Jarvis does it, looks again and asks the model again, until the model says it is done, asks
+you something, you stop it, or the step budget runs out. Nothing about what to do is decided on the phone: only stop,
+pause and the safety gate are.
+
+It needs Android 10 or later. The code is in [`android/`](android/) (Kotlin, no dependencies beyond the Kotlin standard
+library).
+
+### Install
+
+1. Download `Jarvis-android-0.1.0.apk` from the
+   [Jarvis for Android 0.1.0 release](https://github.com/balwaniPrem/jarvis-ferrata/releases/tag/android-v0.1.0).
+   Check it against its SHA-256 (the `.sha256` file on the release) if you like:
+   `sha256sum Jarvis-android-0.1.0.apk` or `shasum -a 256 Jarvis-android-0.1.0.apk`.
+2. Open the APK on your phone. Android asks you to allow installing apps from that source (your browser or files app);
+   allow it for this install.
+3. Open Jarvis and follow setup:
+   - **Choose a model.** An API key (OpenAI, Anthropic, Gemini, OpenRouter), or the URL of an OpenAI-compatible server,
+     or the Demo. Keys are encrypted with a key held in the Android Keystore, never shown again and never logged.
+   - **What is sent.** Jarvis shows plainly what goes to the provider you chose, before the first request.
+   - **Accessibility.** Turn Jarvis on under Settings, Accessibility (it may be listed under Installed or Downloaded
+     apps). If Android says the setting is restricted, open Jarvis's App info, choose the menu, then Allow restricted
+     settings, and try again.
+   - **Microphone** (and notifications), for hands-free use. On Android 10, also allow screen capture.
+4. Tap **Talk**, or **Talk** in Jarvis's notification, and say what you need: "Open Settings and turn on dark theme",
+   "Find the 7am alarm and turn it off", "Open Maps and search for coffee near me". Jarvis answers by voice and keeps
+   listening for the next request until you say "stop" or go quiet.
+
+**A local model on your computer:** start Ollama so it listens on your network (`OLLAMA_HOST=0.0.0.0 ollama serve`) and
+pull a vision model (`ollama pull llama3.2-vision`), then in Jarvis choose the local option and enter
+`http://<your computer's address>:11434/v1`. For LM Studio, start its server with "Serve on local network" and use port
+1234. A server on the phone itself is `http://127.0.0.1:<port>/v1`.
+
+### What it can do
+
+Open apps by name; tap, long-press, type into fields, press the keyboard's action key, scroll and swipe; go back, home,
+to recent apps and to the notification shade; wait; tell you things and ask you questions aloud. The model reads the
+screen at every step, so it can find a setting, a contact or a button, scroll to what is not yet visible, and move
+between apps to finish a task.
+
+### The safety gate
+
+The gate is code in the app (`android/app/src/main/java/com/ferratalabs/jarvis/core/Gate.kt`), not the model:
+
+- Before anything that **sends, deletes, pays, submits, posts, approves or calls**, Jarvis stops, shows what it is about
+  to do and why it asks, says it aloud, and waits. Only the exact word "confirm" (or "continue", "go ahead", "resume") or
+  the **Allow** button approves it. A plain "yes" does not. "No" or **Don't allow** stops the task.
+- Typing into a **password field** asks too, and the model is told never to type a password, a code or a card number.
+- **Password fields** are never read: their text is left out of what is sent and they are blacked out in the picture.
+  While a password field has the keyboard, no picture is taken. **Screens an app marks private** (`FLAG_SECURE`) are
+  never captured or sent; the model is told the screen is private.
+- **Blocked apps** are never read and never acted in: banking, payment, wallet, authenticator and password-manager apps
+  by category, plus any you add by package name in Jarvis's settings. Jarvis also never acts in its own windows, so only
+  you answer its questions.
+- While Jarvis acts, a pill at the top of the screen says what it is doing, with **Stop**, and so does the notification.
+  **Touching the screen pauses it.** Say "stop" or "cancel", tap Stop, or **press volume-down twice** to stop at once.
+- Each task has a **step budget** (20 by default, set in settings).
+
+### What is sent
+
+To the provider you chose, at every step of a task: your request as text (your phone's speech service turns your voice
+into text first), a picture of the screen with password fields blacked out, the element list, the app in front, and what
+Jarvis did so far and what you answered. Never: anything from a blocked app or a private screen, a password field's
+text, audio, or your key to anyone but that provider. With a server on your own network or on the phone, nothing goes
+to a cloud provider unless that server sends it on. Jarvis for Android has **no activity tracking**: it is the agent
+only, keeps no record of what you do, and makes no network call to Ferrata Labs. See [PRIVACY.md](PRIVACY.md).
+
+### Known limitations
+
+- **Sideloaded only.** It is not on Google Play, which restricts apps that use the Accessibility service this way.
+- **Some apps block it.** Apps can hide their content from accessibility or block screenshots; Jarvis cannot see or act
+  in those, and says so.
+- **Tested on an emulator, not yet on a physical phone.** CI runs it on an Android 13 emulator: from the home screen it
+  opens Settings and navigates to the screen a scripted model chose from the real screen, and a gated Send stops and
+  waits for confirmation.
+- **The model must accept images.** Text-only models cannot see the screen.
+- **Voice quality depends on your phone's speech service** (and on-device recognition, where the phone offers it).
+  Listening for "stop" while Jarvis works uses the same service, which may play its listening tone.
+- No ChatGPT sign-in, no MCP, no "Show it once" recordings and no activity dashboard on Android.
 
 ## Permissions (macOS)
 
