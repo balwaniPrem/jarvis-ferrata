@@ -51,10 +51,11 @@ jobs:
           if (-not (Test-Path $exe)) { throw "$exe is not installed" }
           Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs\Jarvis" | Select-Object FullName, Length
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Jarvis.lnk")) { throw "no Start Menu shortcut" }
-          $out = & $exe --version
-          if ($LASTEXITCODE -ne 0) { throw "jarvis --version exited $LASTEXITCODE" }
-          Write-Output "jarvis --version: $out"
-          if ("$out".Trim() -ne $env:V) { throw "jarvis --version printed '$out', expected $env:V" }
+          # `jarvis version` prints the bare version (`--version` alone prints the help, as on macOS).
+          $out = & $exe version
+          if ($LASTEXITCODE -ne 0) { throw "jarvis version exited $LASTEXITCODE" }
+          Write-Output "jarvis version: $out"
+          if ("$out".Trim() -ne $env:V) { throw "jarvis version printed '$out', expected $env:V" }
           $doc = & $exe doctor | Out-String
           if ($LASTEXITCODE -ne 0) { throw "jarvis doctor exited $LASTEXITCODE" }
           Write-Output $doc
@@ -97,8 +98,9 @@ jobs:
         run: |
           app="dist/Jarvis-$V-x86_64.AppImage"
           chmod +x "$app"
-          out="$("./$app" --appimage-extract-and-run --version)"
-          echo "jarvis --version: $out"
+          # `jarvis version` prints the bare version (`--version` alone prints the help, as on macOS).
+          out="$("./$app" --appimage-extract-and-run version)"
+          echo "jarvis version: $out"
           [ "$out" = "$V" ] || { echo "expected $V"; exit 1; }
           doc="$("./$app" --appimage-extract-and-run doctor)"
           echo "$doc"
