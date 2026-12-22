@@ -28,7 +28,7 @@ computer.
 
 - **Bring your own model, or your own plan.** Sign in with ChatGPT (through OpenAI's Codex CLI, no API key), use Jarvis
   from Claude, ChatGPT or Codex over MCP, run a local model (Ollama, LM Studio, vLLM), or use an API key (OpenAI,
-  Anthropic, Gemini, OpenRouter). A Demo model works with no key and no network. Ferrata Labs provides no model. Opening the business link visits Ferrata with static campaign labels.
+  Anthropic, Gemini, OpenRouter). A Demo model works with no key and no network. Ferrata Labs provides no model. See [Choose your model](#choose-your-model). Opening the business link visits Ferrata with static campaign labels.
 - **Use it over MCP.** Jarvis is also an MCP server, so another agent can see and act on your screen through the same
   gate.
 - **Zero runtime dependencies.** Node, plus a small native helper per operating system.
@@ -36,22 +36,89 @@ computer.
 macOS is built and tested. Windows and Linux are written against the same interface and are a **preview**: they have
 not been run on real machines yet.
 
+## Choose your model
+
+Jarvis has no model of its own and Ferrata Labs provides none. You pick the model, and you can change it at any time
+(Settings in the menu, or `jarvis model use`). Every option goes through the same safety gate, and before the first task
+with a provider Jarvis shows you exactly what is sent there (`jarvis disclose <provider>`).
+
+| Option | Provider id | What you need | Where your screen goes |
+|---|---|---|---|
+| **ChatGPT account** | `codex` | A ChatGPT plan and OpenAI's [Codex CLI](https://github.com/openai/codex), signed in | OpenAI, under your ChatGPT plan |
+| **Claude, from Claude Desktop or Claude Code** | (MCP) | A Claude plan; run `jarvis connect` | Anthropic, under your Claude plan; Claude drives Jarvis |
+| **Anthropic API** | `anthropic` | An Anthropic API key | Anthropic |
+| **OpenAI API** | `openai` | An OpenAI API key | OpenAI |
+| **Google Gemini API** | `gemini` | A Gemini API key | Google |
+| **OpenRouter** | `openrouter` | An OpenRouter key; reaches many hosted open and closed models | OpenRouter and the model's host |
+| **A local or self-hosted model** | `compatible` | Any OpenAI-compatible server: Ollama, LM Studio, vLLM, llama.cpp and others | Nowhere: it stays on your computer or your own server |
+| **Demo** | `demo` | Nothing | Nowhere: scripted examples, no network |
+
+Model ids are free text: use any model your provider offers, for example
+`jarvis model use anthropic:claude-opus-5-5`, `jarvis model use openai:<model>` or `jarvis model use gemini:<model>`.
+Keys are saved in the system keychain (`jarvis model key <provider>`), never shown and never logged.
+
+### Open-source and local models
+
+Jarvis works with open-weight models running on your own computer, so your screen never leaves the machine. Any server
+that speaks the OpenAI chat completions API works. The model must accept images, because Jarvis sends a picture of the
+screen with each step. Vision models such as Llama 3.2 Vision, Qwen2.5-VL, Gemma 3 or LLaVA are a good place to start.
+
+**Ollama** (the default address, so no URL is needed):
+
+```
+ollama pull llama3.2-vision
+jarvis model use compatible:llama3.2-vision
+```
+
+**LM Studio:** load a vision model, start its local server, then:
+
+```
+jarvis model url compatible http://127.0.0.1:1234/v1
+jarvis model use compatible:<the model id LM Studio shows>
+```
+
+**vLLM** or **llama.cpp's server** (`llama-server`):
+
+```
+jarvis model url compatible http://127.0.0.1:8000/v1     # vLLM's default
+jarvis model url compatible http://127.0.0.1:8080/v1     # llama-server's default
+jarvis model use compatible:<model id>
+```
+
+**A server on another machine or a hosted open-model endpoint:** point the same setting at its address, and save a key
+if it needs one:
+
+```
+jarvis model url compatible https://your-server.example.com/v1
+jarvis model key compatible
+```
+
+What to expect from local models:
+
+- Small models plan less reliably than large ones. Start in **Dry run**, which shows the plan without acting, and move to
+  **Drive** once the plan looks right.
+- Speed depends on your hardware; a capable GPU or Apple silicon with enough memory helps.
+- Voice works with any model: with Mac speech selected, speech is turned into text on your Mac and only the text goes to
+  the model you chose.
+- Activity tracking never uses a model and never leaves your computer, whatever you choose.
+
 ## Install
 
-### macOS (14 or later)
+### macOS (14 or later): one-click download
 
-Download `Jarvis-<version>.pkg`, `SHA256SUMS.txt` and `install.sh` into one folder, then:
+1. Download **`Jarvis-<version>.pkg`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
+2. Double-click it and follow the installer. It puts `Jarvis.app` in Applications and the `jarvis` command in
+   `/usr/local/bin`.
+3. Open Jarvis from Applications. Setup asks which model to use (see [Choose your model](#choose-your-model)), then for
+   Screen Recording and Accessibility. After that it lives in the menu bar as a small viewfinder.
 
-```
-sh install.sh
-```
+The package is **not signed or notarized** yet (that needs an Apple Developer ID), so macOS stops it the first time.
+Open System Settings, Privacy & Security, and choose **Open Anyway** for `Jarvis-<version>.pkg`, or Control-click the
+package and choose Open.
 
-`install.sh` checks the package against its SHA-256 before it installs anything, and stops if they differ. It installs
-`Jarvis.app` in Applications and the `jarvis` command in `/usr/local/bin`. Open Jarvis from Applications: its icon is in
-the menu bar.
-
-The package is **not signed or notarized** yet (that needs an Apple Developer ID), so the first time you open Jarvis,
-macOS asks you to confirm in System Settings, Privacy & Security.
+To check the download before installing, put `Jarvis-<version>.pkg`, `SHA256SUMS.txt` and `install.sh` from the release
+in one folder and run `sh install.sh`: it checks the package against its SHA-256, stops if they differ, and then
+installs.
 
 To remove it: `sh uninstall.sh` (your activity record stays until you delete its folder).
 
@@ -64,6 +131,8 @@ public release needs Ferrata Labs' Developer ID instead.
 Node 24 or later; on macOS, the Command Line Tools (`xcode-select --install`).
 
 ```
+git clone https://github.com/balwaniPrem/jarvis-ferrata.git
+cd jarvis-ferrata
 npm install
 npm run build:helper     # macOS: the native helper and the menu bar app
 ./bin/jarvis doctor
