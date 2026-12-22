@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Jarvis mark from assets/icon/jarvis.svg: a cable and three unequal rungs on an ink field, centered in the
+     adaptive icon's safe zone (the 64-unit drawing sits in the middle 66 of 108). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="21" android:translateY="21" android:scaleX="1.03" android:scaleY="1.03">
+        <group android:translateX="9" android:translateY="9" android:scaleX="1.1" android:scaleY="1.1">
+            <path android:pathData="M4,27 V5 M4,23 H20 M4,16 H26 M4,9 H16" android:strokeColor="#FFFFFF" android:strokeWidth="2.6" android:strokeLineCap="square" />
+        </group>
+        <path android:pathData="M38,38 h22 v22 h-22 z" android:fillColor="#FFFFFF" android:strokeColor="#111111" android:strokeWidth="2" />
+        <group android:translateX="41" android:translateY="41" android:scaleX="1.143" android:scaleY="1.143">
+            <path android:pathData="M2,5 V2 H5 M9,2 H12 V5 M12,9 V12 H9 M5,12 H2 V9" android:strokeColor="#111111" android:strokeWidth="1.6" />
+            <path android:pathData="M5.6,5.6 h2.8 v2.8 h-2.8 z" android:strokeColor="#111111" android:strokeWidth="1.6" />
+        </group>
+    </group>
+</vector>

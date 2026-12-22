@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The cable and rungs alone, for the status bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <path android:pathData="M6,29 V3 M6,24 H24 M6,16 H28 M6,8 H17" android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="square" />
+</vector>
