@@ -1,0 +1,135 @@
+name: release
+# Builds the Windows installer (MSI) and the Linux AppImage, checks that each installs and starts, and attaches both to
+# the release, with SHA256SUMS.txt listing every installer on it. The macOS package is built on a Mac (npm run build)
+# and is never rebuilt or replaced here.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, x.y.z"
+        required: true
+      tag:
+        description: "Release tag to attach to, for example v0.2.7"
+        required: true
+      publish:
+        description: "Attach the installers to the release (off: build and check only)"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+env:
+  VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Version
+        shell: bash
+        run: |
+          v="${VERSION#v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must be x.y.z, got $v"; exit 1; }
+          echo "V=$v" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: WiX Toolset
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Build the MSI
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1 -Version $env:V
+      - name: Install, start and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Resolve-Path "dist\Jarvis-$env:V-x64.msi").Path
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /l*v `"$PWD\install.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 100; throw "msiexec install exited $($p.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Programs\Jarvis\jarvis.exe"
+          if (-not (Test-Path $exe)) { throw "$exe is not installed" }
+          Get-ChildItem -Recurse "$env:LOCALAPPDATA\Programs\Jarvis" | Select-Object FullName, Length
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Jarvis.lnk")) { throw "no Start Menu shortcut" }
+          $out = & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "jarvis --version exited $LASTEXITCODE" }
+          Write-Output "jarvis --version: $out"
+          if ("$out".Trim() -ne $env:V) { throw "jarvis --version printed '$out', expected $env:V" }
+          $doc = & $exe doctor | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "jarvis doctor exited $LASTEXITCODE" }
+          Write-Output $doc
+          if ($doc -notmatch "Jarvis $([regex]::Escape($env:V)) on windows") { throw "doctor did not report this version on windows" }
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /l*v `"$PWD\uninstall.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 100; throw "msiexec uninstall exited $($p.ExitCode)" }
+          if (Test-Path $exe) { throw "jarvis.exe is still there after uninstall" }
+          Write-Output "Installed, started and uninstalled."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Jarvis-${{ env.V }}-x64.msi
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Version
+        run: |
+          v="${VERSION#v}"
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "version must be x.y.z, got $v"; exit 1; }
+          echo "V=$v" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: appimagetool 1.9.1, checked
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/appimagetool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          # The SHA-256 GitHub publishes for that release asset.
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/bin/appimagetool" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/appimagetool"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+      - name: Build the AppImage
+        run: sh packaging/linux/build-appimage.sh "$V"
+      - name: Start it
+        run: |
+          app="dist/Jarvis-$V-x86_64.AppImage"
+          chmod +x "$app"
+          out="$("./$app" --appimage-extract-and-run --version)"
+          echo "jarvis --version: $out"
+          [ "$out" = "$V" ] || { echo "expected $V"; exit 1; }
+          doc="$("./$app" --appimage-extract-and-run doctor)"
+          echo "$doc"
+          echo "$doc" | grep -q "Jarvis $V on linux" || { echo "doctor did not report this version on linux"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/Jarvis-${{ env.V }}-x86_64.AppImage
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, linux]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Attach to the release, and list every installer in SHA256SUMS.txt
+        run: |
+          v="${VERSION#v}"
+          msi="Jarvis-$v-x64.msi"; app="Jarvis-$v-x86_64.AppImage"
+          cd out
+          ls -l
+          # Keep the macOS package's line exactly as published; the .pkg itself is never touched here.
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --output published-sums.txt
+          grep -E '  Jarvis-[^ ]+\.pkg$' published-sums.txt > SHA256SUMS.txt || { echo "no .pkg line in the published SHA256SUMS.txt"; exit 1; }
+          sha256sum "$msi" "$app" >> SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$msi" "$app"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
