@@ -1,0 +1,11 @@
+node_modules/
+.build/
+dist/
+native/macos/build/
+*.log
+.DS_Store
+# Never commit secrets or local settings.
+.env
+.env.*
+*.pem
+*.p12

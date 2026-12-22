@@ -1,0 +1,9 @@
+Jarvis by Ferrata Labs
+Copyright 2026 Ferrata Labs, Inc.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes the following fonts, each under the SIL Open Font License, Version 1.1, unmodified apart from the
+Latin subset that Google Fonts serves (see assets/fonts):
+  Archivo, Copyright 2020 The Archivo Project Authors (assets/fonts/OFL-Archivo.txt)
+  IBM Plex Sans and IBM Plex Mono, Copyright 2017 IBM Corp., Reserved Font Name "Plex" (assets/fonts/OFL-IBM-Plex.txt)

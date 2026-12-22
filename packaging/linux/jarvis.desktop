@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Jarvis
+Comment=A desktop agent that works with the model you choose, by Ferrata Labs
+Exec=AppRun
+Icon=jarvis
+Categories=Utility;
+Terminal=false

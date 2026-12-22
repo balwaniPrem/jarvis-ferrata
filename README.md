@@ -1,0 +1,260 @@
+<p><img src="assets/icon/jarvis.svg" width="72" height="72" alt="Jarvis"></p>
+
+# Jarvis by Ferrata Labs
+
+**Say what you want to change. Teach Jarvis the work you repeat.**
+
+Try a sample spreadsheet in Dry run first. Ask “Chart monthly revenue from the selected rows.”
+Inspect the plan, then try Drive on a disposable copy. Follow up with “Use blue for revenue” and
+“Keep the chart here and add a title.” Results depend on the model and the application's accessible controls.
+
+| How you want to work | Connect |
+|---|---|
+| Use your ChatGPT account | Sign in through the Codex CLI |
+| Work inside Claude Desktop or Claude Code | Connect Jarvis as an MCP server |
+| Use Claude as the model in the Jarvis panel | Supply an Anthropic API key |
+| Run locally | Connect a compatible local model server |
+| Explore without credentials | Choose Demo for scripted examples |
+
+Regular panel requests can reference up to 12 recent requests and results for the same provider, host and model.
+Restart Jarvis to clear this context. In regular Drive tasks, connected models get a fresh observation on the next turn after an action, within the step budget. Check the result yourself. Each extra model turn can add latency and provider charges.
+Realtime voice uses a separate tool session with accessibility feedback. See [privacy](PRIVACY.md).
+
+A desktop agent that works with the model you choose. Jarvis sees your screen and acts on it when you ask, by voice or
+by typing: it opens applications, clicks, types, presses keys and runs commands from an allow list. A safety gate in its
+code, not in the model, asks you before anything that sends, deletes, pays, submits, posts or approves. It also keeps a
+private record of your activity (active and idle time, time by app and site, focus sessions) that never leaves your
+computer.
+
+- **Bring your own model, or your own plan.** Sign in with ChatGPT (through OpenAI's Codex CLI, no API key), use Jarvis
+  from Claude, ChatGPT or Codex over MCP, run a local model (Ollama, LM Studio, vLLM), or use an API key (OpenAI,
+  Anthropic, Gemini, OpenRouter). A Demo model works with no key and no network. Ferrata Labs provides no model. Opening the business link visits Ferrata with static campaign labels.
+- **Use it over MCP.** Jarvis is also an MCP server, so another agent can see and act on your screen through the same
+  gate.
+- **Zero runtime dependencies.** Node, plus a small native helper per operating system.
+
+macOS is built and tested. Windows and Linux are written against the same interface and are a **preview**: they have
+not been run on real machines yet.
+
+## Install
+
+### macOS (14 or later)
+
+Download `Jarvis-<version>.pkg`, `SHA256SUMS.txt` and `install.sh` into one folder, then:
+
+```
+sh install.sh
+```
+
+`install.sh` checks the package against its SHA-256 before it installs anything, and stops if they differ. It installs
+`Jarvis.app` in Applications and the `jarvis` command in `/usr/local/bin`. Open Jarvis from Applications: its icon is in
+the menu bar.
+
+The package is **not signed or notarized** yet (that needs an Apple Developer ID), so the first time you open Jarvis,
+macOS asks you to confirm in System Settings, Privacy & Security.
+
+To remove it: `sh uninstall.sh` (your activity record stays until you delete its folder).
+
+Built on this Mac with `npm run build`, Jarvis is signed with a local identity created once in
+`~/.jarvis-signing` (its own keychain, not the login keychain), so macOS keeps Jarvis's permissions across builds. A
+public release needs Ferrata Labs' Developer ID instead.
+
+### From source
+
+Node 24 or later; on macOS, the Command Line Tools (`xcode-select --install`).
+
+```
+npm install
+npm run build:helper     # macOS: the native helper and the menu bar app
+./bin/jarvis doctor
+npm run build            # macOS: dist/Jarvis.app, the .pkg and SHA256SUMS.txt
+```
+
+### Windows and Linux (preview)
+
+- `packaging/windows/build-msi.ps1` builds an MSI on Windows with the WiX Toolset. The helper uses PowerShell
+  (SendInput, UI Automation); the tray is `tray/windows/tray.ps1`.
+- `packaging/linux/build-appimage.sh` builds an AppImage. It uses `xdotool`, `xprintidle`, ImageMagick, `xinput`, the
+  AT-SPI accessibility bus and `zenity`, on X11; the tray is `tray/linux/jarvis-tray.py` (GTK, AppIndicator).
+
+`jarvis doctor` says what works on your computer and what does not, in plain words.
+
+## Permissions (macOS)
+
+Each is your choice, in System Settings, Privacy & Security. Jarvis does what it can with what you allow and says what
+it cannot.
+
+| Permission | Why |
+|---|---|
+| Accessibility | To read buttons and fields, to click, type, press keys and scroll, and to notice Esc twice. Without it, Jarvis plans but cannot act. |
+| Screen Recording | To send a picture of the screen to your model. Hidden apps and private windows are left out. |
+| Automation | To read which site is open in your browser (the domain only), for your activity record. |
+| Microphone | For push to talk and active voice sessions. Typing always works. |
+
+## Set up
+
+Open Jarvis from Applications. Until setup is finished it shows a window and a Dock icon; then it lives in the menu
+bar as a small viewfinder. Opening it again from Applications, Spotlight or the Dock always brings its window back.
+Setup is four short steps:
+
+1. **Which AI should Jarvis use?**
+   - **ChatGPT:** sign in with your ChatGPT account, no key. Jarvis runs OpenAI's
+     [Codex CLI](https://github.com/openai/codex), which keeps your sign-in itself; Jarvis never reads it.
+   - **Claude:** use Jarvis from Claude Code or Claude Desktop. One Connect adds Jarvis's MCP server there, showing the
+     command first, and Claude Desktop's settings are merged after a backup. **Anthropic does not offer Claude sign-in
+     to other apps**, so a Claude plan uses Jarvis this way: Claude drives Jarvis.
+   - **Something else:** an AI on this Mac (Ollama, LM Studio, or any OpenAI-compatible server), your own key
+     (OpenAI, Anthropic, Gemini, OpenRouter), or the demo.
+2. **What Jarvis sends:** three or four plain lines for what you chose, and "I understand".
+3. **Let Jarvis see and use your screen:** Screen Recording and Accessibility for Jarvis, with live status and a button
+   to each System Settings pane. "Skip for now" leaves Jarvis recording activity only.
+4. **You're set:** where the icon is (and a note if a full menu bar hides it behind the camera notch), the
+   Control-Option-Space shortcut, Dry run or Drive, and a box for your first request.
+
+Settings in the menu reopens the same steps. In a terminal:
+
+```
+jarvis setup                                  # opens the running app's setup window (or opens the app)
+jarvis login chatgpt                          # sign in with ChatGPT, through Codex
+jarvis connect                                # add Jarvis to Claude Code, Codex and Claude Desktop (asks for each)
+jarvis model use anthropic:claude-opus-5-5    # or codex, compatible, openai, gemini, openrouter, demo
+jarvis model key anthropic                    # saved in the macOS keychain; never shown, never logged
+jarvis model url compatible http://127.0.0.1:11434/v1
+jarvis disclose anthropic                     # exactly what is sent there
+```
+
+Model ids are configuration: use any model your provider offers (for Codex, empty means Codex's own default). Before the first task with a provider, Jarvis tells
+you plainly what it sends there, and you say yes.
+
+## Modes
+
+| Mode | What it does |
+|---|---|
+| **Dry run** | Looks at the screen, asks the model for a plan, checks every step against the gate, and acts on nothing. The default in the terminal. |
+| **Drive** | Acts, one step at a time, with a fresh look at the screen after each. `--live` in the terminal. |
+| **Guide** | Points at things on screen and explains. Never acts. `--guide` in the terminal. |
+
+```
+jarvis run "open TextEdit, then type hello"           # dry run
+jarvis run "open TextEdit, then type hello" --live    # acts
+jarvis run "where is the export button?" --guide
+jarvis talk --live                                    # speak the task
+```
+
+Press **Control-Option-Space** anywhere and the **Jarvis panel** opens near the top of the screen. Hold the keys and
+talk: with Mac speech selected, transcription happens locally and the resulting request goes to your chosen model, and you
+see the words as you speak. Or type in the panel. The shortcut needs no permission, so it works even when a full menu
+bar hides the icon.
+
+Step 4 opens the floating panel with Go, even with an empty request. Start Talk is selected by default.
+Uncheck it for a typing-only start. Talk stays on through quiet periods until you switch it off or close the panel.
+With Mac speech, say “stop listening” to switch Talk off. Tap the shortcut to start a voice session. With Mac speech, answer questions aloud, say “say that again”
+to hear a question or result, or correct the task while the model is planning. Say “stop” to cancel pending work.
+A correction cannot undo an action already performed. After Jarvis finishes speaking, say “confirm” or “resume”
+when the panel offers voice confirmation for a pause or simple browser hostname. Use the menu bar’s Mac voice
+submenu to choose an installed voice. Choose model in the panel opens setup. Grok needs an OpenRouter key and
+a supported model ID. Claude Desktop controls Jarvis through MCP, while Claude API powers the Jarvis panel. For sensitive actions, approve in the panel or say “not now”.
+OpenAI and Gemini realtime voice use their own voice tools and turn handling.
+
+The panel shows what Jarvis heard, its plan step by step, any question (answer it there and the same task goes on),
+anything waiting for your yes, and the result. The mode is the large chip at the top with a one-click switch; a task
+done in Dry run ends with "Planned only. Switch to Drive to do it." A request like "let's go" gets "What should I do?
+For example: open Finder". The icon
+shows what Jarvis is doing: idle, watching, listening, working, or waiting for you.
+
+The model answers in a small command language, one command per line: `click`, `type`, `press`, `scroll`, `open`, `run`,
+`wait`, `point`, `say`, `ask`, `done`. Anything else is ignored.
+
+## The safety gate
+
+The gate is code. Every command passes it, from the agent loop, the MCP server and replayed recordings alike.
+
+- **It asks you** before send, delete, pay, submit, post or approve, and before any typing into a password field. It
+  also asks when it cannot read what a click is on. The question appears in a window of Jarvis's own, which ignores
+  any click Jarvis itself made; "Not now" is the default.
+- **Commands come only from an allow list,** by name, run directly with checked arguments. Never a shell.
+- **Stop at once:** press Esc twice. **Take over:** touch the mouse or keyboard and Jarvis pauses until you say go on.
+  If Jarvis cannot watch for these, it does not act.
+- **Every action is logged** as decided, executed and settled, under an idempotency key, so a retry never acts twice.
+
+### The policy file
+
+A JSON file sets allowed apps, allowed commands, what always waits, and apps hidden from capture. Yours is
+`~/Library/Application Support/Jarvis/policy.json`. An IT team can push one to
+`/Library/Application Support/Jarvis/policy.json` (Windows `%ProgramData%\Jarvis\policy.json`, Linux
+`/etc/jarvis/policy.json`). The managed file can only tighten, and `"locked": true` ignores the person's file.
+
+```json
+{
+  "version": 1,
+  "allowedApps": ["TextEdit", "Safari", "Mail"],
+  "hiddenApps": ["Messages", "1Password"],
+  "alwaysWait": ["open_app", "run"],
+  "waitWords": ["book flight"],
+  "allowedProviders": ["anthropic", "compatible"],
+  "allowedCommands": [
+    { "name": "open-url", "program": "/usr/bin/open", "args": [], "extraArgs": { "allowed": true, "pattern": "https://[^\\s]+", "max": 1 }, "description": "Open a web address." }
+  ],
+  "activity": { "enabled": true, "sites": true, "idleAfterSeconds": 120, "excludeApps": ["Messages"] }
+}
+```
+
+`alwaysWait` takes `send`, `delete`, `pay`, `submit`, `post`, `approve`, `password` (these seven always wait, whatever
+the file says), and `run`, `open_app`, `type`, `key`, `click`, `scroll`, or `any`. `jarvis policy` shows the policy in
+force and where each part came from.
+
+## MCP
+
+```
+jarvis mcp            # dry run: tools that act say what they would do
+jarvis mcp --live     # tools act, through the gate
+```
+
+`jarvis connect` (or Connect in setup) adds it to Claude Code, Codex and Claude Desktop for you. By hand, in an MCP
+client's configuration:
+
+```json
+{ "mcpServers": { "jarvis": { "command": "jarvis", "args": ["mcp", "--live"] } } }
+```
+
+Tools: `screenshot`, `screen_elements`, `click`, `type`, `key`, `scroll`, `open_app`, `activity_summary`, `run_task`.
+Confirmations go to you, in Jarvis's window, never to the model that called the tool.
+
+## Activity
+
+Jarvis records, on your computer only: the app in front, the site's domain in a supported browser, and active and idle
+time. From that: time by app and by site, focus sessions (ten minutes or more in one app), app switches per hour, a
+timeline of the day, and the time Jarvis worked for you, with your turns and its turns for each task.
+
+```
+jarvis watch                                   # record while this runs (the menu bar app records when "Watch my activity" is on)
+jarvis today                                   # the day in plain words
+jarvis dashboard                               # the dashboard, on 127.0.0.1
+jarvis export --format csv --from 2026-12-01 --to 2026-12-19 --out activity.csv
+```
+
+It never records what you type, window titles or your clipboard. See [PRIVACY.md](PRIVACY.md) for exactly what is
+captured and what is sent.
+
+## Show it once, it repeats it (preview)
+
+```
+jarvis teach record invoice              # do the task; Esc twice ends the recording
+jarvis teach replay invoice --input "Acme" --input "1,200" --live
+```
+
+A recording keeps the app, the element and the action, from accessibility, and how many characters you typed, not what.
+Add `--capture-text` to keep typed text for that one recording (never from a password field); Jarvis says so when the
+recording starts. A replay goes through your model and the gate like any other task, with the new inputs given to the
+typed steps in order.
+
+## Bring Jarvis to your business
+
+[Bring Jarvis to your business](https://ferratalabs.ai/contact/?utm_source=jarvis&utm_medium=product&utm_campaign=parallax). If several people repeat a task, ask about a Parallax pilot.
+Start with one workflow, identify who checks exceptions and measure how long review takes.
+Opening the link sends no activity history, screenshots or recordings. You choose what to describe.
+
+## Contributing, security, license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Licensed under the Apache License 2.0; see
+[LICENSE](LICENSE) and [NOTICE](NOTICE).

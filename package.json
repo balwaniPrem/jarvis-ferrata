@@ -1,0 +1,24 @@
+{
+  "name": "jarvis-ferrata",
+  "version": "0.2.7",
+  "private": true,
+  "type": "module",
+  "description": "Jarvis by Ferrata Labs: a desktop agent that sees your screen and acts on it with the model you choose, behind a safety gate in code, and keeps a private record of your activity on your own computer. Zero runtime dependencies.",
+  "license": "Apache-2.0",
+  "author": "Ferrata Labs, Inc.",
+  "bin": { "jarvis": "./bin/jarvis" },
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=1 test/*.test.ts",
+    "build:helper": "node scripts/build-helper.mjs",
+    "build": "node scripts/build.mjs",
+    "jarvis": "node src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "postject": "^1.0.0-alpha.6",
+    "typescript": "^5.9.0"
+  }
+}

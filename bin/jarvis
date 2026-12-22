@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run Jarvis from the source tree (Node 24 or later runs the TypeScript directly).
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+exec node --disable-warning=ExperimentalWarning "$DIR/src/main.ts" "$@"

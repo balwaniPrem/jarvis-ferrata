@@ -1,0 +1,5 @@
+#!/bin/sh
+# Put the jarvis command on the PATH. Nothing starts by itself: open Jarvis from Applications when you want it.
+mkdir -p /usr/local/bin
+ln -sf "/Applications/Jarvis.app/Contents/MacOS/jarvis-cli" /usr/local/bin/jarvis
+exit 0

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Jarvis AppImage entry: with arguments, the jarvis command; without, the tray app.
+HERE="$(dirname "$(readlink -f "$0")")"
+if [ "$#" -gt 0 ]; then exec "$HERE/usr/bin/jarvis" "$@"; fi
+exec python3 "$HERE/usr/bin/jarvis-tray.py" "$HERE/usr/bin/jarvis"
