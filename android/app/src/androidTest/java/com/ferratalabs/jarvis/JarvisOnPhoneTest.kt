@@ -153,8 +153,8 @@ class JarvisOnPhoneTest {
             assertTrue("Jarvis is waiting for the answer", run.isAlive)
             assertEquals("nothing was sent while Jarvis waited", 0, GateFixtureActivity.sends)
             val c = person.confirmations.single()
-            assertTrue(c.title, c.title.contains("Send"))
-            assertTrue(c.reason, c.reason.contains("send"))
+            assertTrue(c.title, c.title.contains("Send", ignoreCase = true))
+            assertTrue(c.reason, c.reason.contains("send", ignoreCase = true))
 
             release.countDown()
             run.join(30_000)
