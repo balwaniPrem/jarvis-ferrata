@@ -268,7 +268,7 @@ class MainActivity : Activity() {
             render()
         }, Ui.lp(this, 12f))
         root.addView(Ui.button(this, "Change model or permissions", primary = false) { settings = true; step = 0; render() }, Ui.lp(this, 8f))
-        root.addView(Ui.body(this, "Jarvis for Android 0.1.0 (preview). Apache-2.0, Ferrata Labs, Inc. Fonts: Archivo and IBM Plex, SIL Open Font License 1.1.", Ui.STEEL), Ui.lp(this, 24f))
+        root.addView(Ui.body(this, "Jarvis for Android 0.3.0 (preview). Apache-2.0, Ferrata Labs, Inc. Fonts: Archivo and IBM Plex, SIL Open Font License 1.1.", Ui.STEEL), Ui.lp(this, 24f))
     }
 
     private fun askProjection() {

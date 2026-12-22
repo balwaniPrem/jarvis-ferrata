@@ -8,6 +8,10 @@ on:
         description: "Create the GitHub release android-v<version>"
         type: boolean
         default: false
+      tag:
+        description: "Optional: attach the APK to this existing release (for example v0.3.0) and add its line to that release's SHA256SUMS.txt, instead of creating android-v<version>"
+        required: false
+        default: ""
 permissions:
   contents: write
 jobs:
@@ -58,8 +62,20 @@ jobs:
         if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          if [ -n "$TARGET_TAG" ]; then
+            gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+            gh release upload "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" "$APK"
+            # Keep every other line of the release's SHA256SUMS.txt as published, and add (or replace) this APK's line.
+            gh release download "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --output published-sums.txt
+            grep -v "  $APK\$" published-sums.txt > SHA256SUMS.txt || true
+            cat "$APK.sha256" >> SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            gh release upload "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
+            exit 0
+          fi
           tag="android-v$VERSION"
           cat > notes.md <<NOTES
           Jarvis for Android $VERSION, a preview: the phone version of Jarvis. You speak or type a request; Jarvis sends it, with a picture of the screen and its element list, to the model you choose, and acts one step at a time through Android's Accessibility service, asking you before anything that sends, deletes, pays, submits, posts, approves or calls.

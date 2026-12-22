@@ -115,17 +115,17 @@ What to expect from local models:
 
 ### macOS (14 or later): one-click download
 
-1. Download **`Jarvis-<version>.pkg`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
+1. Download **`Jarvis-0.3.0.pkg`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
 2. Double-click it and follow the installer. It puts `Jarvis.app` in Applications and the `jarvis` command in
    `/usr/local/bin`.
 3. Open Jarvis from Applications. Setup asks which model to use (see [Choose your model](#choose-your-model)), then for
    Screen Recording and Accessibility. After that it lives in the menu bar as a small viewfinder.
 
 The package is **not signed or notarized** yet (that needs an Apple Developer ID), so macOS stops it the first time.
-Open System Settings, Privacy & Security, and choose **Open Anyway** for `Jarvis-<version>.pkg`, or Control-click the
+Open System Settings, Privacy & Security, and choose **Open Anyway** for `Jarvis-0.3.0.pkg`, or Control-click the
 package and choose Open.
 
-To check the download before installing, put `Jarvis-<version>.pkg`, `SHA256SUMS.txt` and `install.sh` from the release
+To check the download before installing, put `Jarvis-0.3.0.pkg`, `SHA256SUMS.txt` and `install.sh` from the release
 in one folder and run `sh install.sh`: it checks the package against its SHA-256, stops if they differ, and then
 installs.
 
@@ -150,7 +150,7 @@ npm run build            # macOS: dist/Jarvis.app, the .pkg and SHA256SUMS.txt
 
 ### Windows (10 or 11, x64): preview
 
-1. Download **`Jarvis-0.2.7-x64.msi`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
+1. Download **`Jarvis-0.3.0-x64.msi`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
 2. Double-click it. It installs for your user only, in `%LOCALAPPDATA%\Programs\Jarvis`, with no administrator
    needed, and adds the `jarvis` command to your PATH (open a new terminal to use it).
 3. The installer is **not signed** yet (that needs a Windows code-signing certificate), so SmartScreen warns. Choose
@@ -174,31 +174,34 @@ it on a clean Windows machine, but it has not yet been tested driving a real Win
 
 ### Linux (x86_64, X11): preview
 
-1. Download **`Jarvis-0.2.7-x86_64.AppImage`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
+1. Download **`Jarvis-0.3.0-x86_64.AppImage`** from the [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
 2. Install what it uses (Ubuntu and Debian):
 
    ```
-   sudo apt install xdotool xprintidle imagemagick xinput zenity at-spi2-core python3 python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 gir1.2-ayatanaappindicator3-0.1
+   sudo apt install xdotool xprintidle imagemagick xinput zenity at-spi2-core python3 python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 gir1.2-ayatanaappindicator3-0.1 libfuse2
    ```
+
+   On Ubuntu 24.04, use `libfuse2t64` in place of `libfuse2`.
 
 3. Make it runnable and start it:
 
    ```
-   chmod +x Jarvis-0.2.7-x86_64.AppImage
-   ./Jarvis-0.2.7-x86_64.AppImage            # the tray app
-   ./Jarvis-0.2.7-x86_64.AppImage doctor     # any argument runs the jarvis command instead
+   chmod +x Jarvis-0.3.0-x86_64.AppImage
+   ./Jarvis-0.3.0-x86_64.AppImage            # the tray app
+   ./Jarvis-0.3.0-x86_64.AppImage doctor     # any argument runs the jarvis command instead
    ```
 
    If it says FUSE is missing, add `--appimage-extract-and-run` before the other arguments.
 
 It needs an **X11** session. On Wayland the compositor refuses most input and screen capture, so Jarvis is limited
-there; `jarvis doctor` says so. The AppImage is not signed.
+there; `jarvis doctor` says so. Ubuntu starts on Wayland: on the login screen, choose your name, click the gear at the
+bottom right and choose **Ubuntu on Xorg**, then sign in. The AppImage is not signed.
 
 This is a **preview**. Every release build starts it (`jarvis version`, `jarvis doctor`) on a clean Ubuntu machine, but
 it has not yet been tested driving a real Linux desktop.
 
 Each download is listed with its SHA-256 in `SHA256SUMS.txt` on the release. To check one: `sha256sum -c
-SHA256SUMS.txt --ignore-missing` on Linux, or `Get-FileHash Jarvis-0.2.7-x64.msi` in PowerShell.
+SHA256SUMS.txt --ignore-missing` on Linux, or `Get-FileHash Jarvis-0.3.0-x64.msi` in PowerShell.
 
 ### Building Windows and Linux yourself
 
@@ -226,10 +229,11 @@ library).
 
 ### Install
 
-1. Download `Jarvis-android-0.1.0.apk` from the
-   [Jarvis for Android 0.1.0 release](https://github.com/balwaniPrem/jarvis-ferrata/releases/tag/android-v0.1.0).
-   Check it against its SHA-256 (the `.sha256` file on the release) if you like:
-   `sha256sum Jarvis-android-0.1.0.apk` or `shasum -a 256 Jarvis-android-0.1.0.apk`.
+1. Download **`Jarvis-android-0.3.0.apk`** from the
+   [latest release](https://github.com/balwaniPrem/jarvis-ferrata/releases/latest).
+   Check it against its SHA-256 (its line in `SHA256SUMS.txt` on the release) if you like:
+   `sha256sum Jarvis-android-0.3.0.apk` or `shasum -a 256 Jarvis-android-0.3.0.apk`. It installs as an update over
+   Jarvis for Android 0.1.0.
 2. Open the APK on your phone. Android asks you to allow installing apps from that source (your browser or files app);
    allow it for this install.
 3. Open Jarvis and follow setup:

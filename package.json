@@ -1,6 +1,6 @@
 {
   "name": "jarvis-ferrata",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Jarvis by Ferrata Labs: a desktop agent that sees your screen and acts on it with the model you choose, behind a safety gate in code, and keeps a private record of your activity on your own computer. Zero runtime dependencies.",
