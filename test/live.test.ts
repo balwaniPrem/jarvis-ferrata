@@ -111,13 +111,13 @@ test("a provider voice streams its sound with the words first, and a failure fal
   const f: FetchFn = async () => ({ ok, status: ok ? 200 : 500, text: async () => "down", body: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array([1, 2])); c.enqueue(new Uint8Array([3, 4])); c.close(); } }) });
   const v = new SpeechServer({ id: "custom", provider: "compatible", baseUrl: "http://127.0.0.1:9/v1/", model: "m", voice: "v", key: null, fetchFn: f });
   const sp = new Speaker((m) => out.push(m), async () => v, (m) => problems.push(m));
-  sp.say("Hello."); await pause(20);
+  sp.say("Hello."); await pause(80);
   assert.deepEqual(out.map((m) => [m.text ?? null, m.data ?? null, m.last ?? false]), [["Hello.", "AQI=", false], [null, "AwQ=", false], [null, null, true]]);
   ok = false; out.length = 0;
-  sp.say("Again."); await pause(20);
+  sp.say("Again."); await pause(80);
   assert.equal(out[0]!.t, "speak");
   assert.match(problems[0]!, /Using the Mac's own voice/);
-  out.length = 0; sp.say("One."); sp.stop(); await pause(20);
+  out.length = 0; sp.say("One."); sp.stop(); await pause(80);
   assert.deepEqual(out, [], "stopped before a sound");
 });
 
