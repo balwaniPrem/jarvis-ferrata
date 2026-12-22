@@ -109,7 +109,7 @@ object Commands {
 
     /** One line, or the reason it is not a command. */
     fun parseLine(raw: String): Any {
-        val line = raw.trim().replace(Regex("^[-*>\\d.)\\s]+(?=[a-zA-Z])"), "").trim('`').trim()
+        val line = raw.trim().replace(Regex("^[-*>\\d.)\\s]+(?=[`a-zA-Z])"), "").trim('`').trim()
         val t0 = tokens(line) ?: return Ignored(line, "it could not be read")
         if (t0.isEmpty()) return Ignored(line, "it could not be read")
         var t = t0
